@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Incident, 
   FactorySettings, 
@@ -9,11 +9,25 @@ import {
 import { 
   INITIAL_SETTINGS, 
   INITIAL_USERS, 
-  INITIAL_INCIDENTS, 
-  INITIAL_NOTIFICATIONS 
 } from './data/initialData';
 import { calculateHseMetrics, SHIFT_LABELS } from './utils/hseMetrics';
 import { exportIncidentsToExcel } from './utils/excelExport';
+import {
+  fetchIncidents,
+  createIncidentApi,
+  updateIncidentApi,
+  deleteIncidentApi,
+  bulkDeleteIncidentsApi,
+  resetIncidentsApi,
+  exportIncidentsJsonApi,
+  fetchSettingsApi,
+  saveSettingsApi,
+  fetchUsersApi,
+  fetchNotificationsApi,
+  createNotificationApi,
+  markNotificationReadApi,
+  markAllNotificationsReadApi,
+} from './lib/api';
 
 // کامپوننت‌ها
 import { OfficialIncidentForm } from './components/OfficialIncidentForm';
@@ -27,7 +41,6 @@ import { FactorySettingsModal } from './components/FactorySettingsModal';
 import { TauriBuildInfoModal } from './components/TauriBuildInfoModal';
 
 import { 
-  ShieldAlert, 
   Bell, 
   PlusCircle, 
   AlertOctagon, 
@@ -35,43 +48,27 @@ import {
   BarChart3, 
   ListFilter, 
   Sliders, 
-  Users, 
-  Printer, 
   Clock, 
   ChevronDown, 
   CheckCircle2, 
-  Flame, 
-  Building2,
-  HelpCircle,
   FileText,
-  Monitor
+  Monitor,
+  RotateCcw,
+  FileJson,
+  RefreshCw,
 } from 'lucide-react';
 
 export default function App() {
-  // اطلاعات پایه و استیت‌ها
-  const [settings, setSettings] = useState<FactorySettings>(() => {
-    const saved = localStorage.getItem('danial_steel_settings');
-    return saved ? JSON.parse(saved) : INITIAL_SETTINGS;
-  });
+  // اطلاعات پایه و استیت‌ها (بارگذاری کامل از API سرور و SQLite بدون localStorage)
+  const [settings, setSettings] = useState<FactorySettings>(INITIAL_SETTINGS);
+  const [users, setUsers] = useState<UserProfile[]>(INITIAL_USERS);
+  const [currentUser, setCurrentUser] = useState<UserProfile>(INITIAL_USERS[0]);
+  const [incidents, setIncidents] = useState<Incident[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
-  const [users, setUsers] = useState<UserProfile[]>(() => {
-    const saved = localStorage.getItem('danial_steel_users');
-    return saved ? JSON.parse(saved) : INITIAL_USERS;
-  });
-
-  const [currentUser, setCurrentUser] = useState<UserProfile>(() => {
-    return users[0]; // مدیر ارشد HSE
-  });
-
-  const [incidents, setIncidents] = useState<Incident[]>(() => {
-    const saved = localStorage.getItem('danial_steel_incidents');
-    return saved ? JSON.parse(saved) : INITIAL_INCIDENTS;
-  });
-
-  const [notifications, setNotifications] = useState<NotificationItem[]>(() => {
-    const saved = localStorage.getItem('danial_steel_notifs');
-    return saved ? JSON.parse(saved) : INITIAL_NOTIFICATIONS;
-  });
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState<boolean>(false);
 
   // ناوبری تب‌های اصلی برنامه
   const [currentTab, setCurrentTab] = useState<'analytics' | 'incidents' | 'form_preview'>('analytics');
@@ -102,84 +99,123 @@ export default function App() {
   const activeShift = getCurrentShift();
   const shiftInfo = SHIFT_LABELS[activeShift];
 
-  // ذخیره‌سازی خودکار در LocalStorage
-  useEffect(() => {
-    localStorage.setItem('danial_steel_settings', JSON.stringify(settings));
-  }, [settings]);
-
-  useEffect(() => {
-    localStorage.setItem('danial_steel_incidents', JSON.stringify(incidents));
-  }, [incidents]);
-
-  useEffect(() => {
-    localStorage.setItem('danial_steel_notifs', JSON.stringify(notifications));
-  }, [notifications]);
-
-  const showToast = (text: string, type: 'success' | 'danger' | 'info' = 'success') => {
+  const showToast = useCallback((text: string, type: 'success' | 'danger' | 'info' = 'success') => {
     setToastMessage({ text, type });
     setTimeout(() => {
       setToastMessage(null);
     }, 4000);
-  };
+  }, []);
 
-  // افزودن یا ویرایش حادثه
-  const handleSaveIncident = (incident: Incident) => {
-    const exists = incidents.some(i => i.id === incident.id);
-    let updatedList: Incident[];
+  const loadAllFromServer = useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const [loadedIncidents, loadedSettings, loadedUsers, loadedNotifs] = await Promise.all([
+        fetchIncidents(),
+        fetchSettingsApi(),
+        fetchUsersApi(),
+        fetchNotificationsApi(),
+      ]);
 
-    if (exists) {
-      updatedList = incidents.map(i => i.id === incident.id ? incident : i);
-      showToast(`پرونده حادثه ${incident.id} با موفقیت به‌روزرسانی شد.`, 'success');
-    } else {
-      updatedList = [incident, ...incidents];
-      showToast(`گزارش حادثه جدید با شناسه ${incident.id} و کدفرم ${incident.formCode} ثبت شد.`, 'success');
-
-      // ایجاد خودکار نوتیفیکیشن برای سرپرست واحد
-      const newNotif: NotificationItem = {
-        id: `notif-${Date.now()}`,
-        incidentId: incident.id,
-        title: `ثبت حادثه جدید در ${incident.injuredPerson.department}`,
-        message: `مصدوم: ${incident.injuredPerson.fullName} (${incident.injuredPerson.personnelCode}) در شیفت ${SHIFT_LABELS[incident.shift].title}. جهت تایید و امضای بخش سرپرست اقدام فرمایید.`,
-        department: incident.injuredPerson.department,
-        severity: incident.severity,
-        timestamp: new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }),
-        isRead: false,
-        targetRole: 'unit_supervisor',
-        targetUnit: incident.injuredPerson.department
-      };
-
-      setNotifications(prev => [newNotif, ...prev]);
+      setIncidents(loadedIncidents);
+      setSettings(loadedSettings);
+      if (loadedUsers.length > 0) {
+        setUsers(loadedUsers);
+        setCurrentUser((prev) => loadedUsers.find((u) => u.id === prev.id) || loadedUsers[0]);
+      }
+      setNotifications(loadedNotifs);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'خطا در اتصال به سرور پایگاه داده';
+      setLoadError(msg);
+    } finally {
+      setIsLoading(false);
     }
+  }, []);
 
-    setIncidents(updatedList);
-    setEditingIncident(null);
+  useEffect(() => {
+    void loadAllFromServer();
+  }, [loadAllFromServer]);
+
+  // افزودن یا ویرایش حادثه از طریق API سرور
+  const handleSaveIncident = async (incident: Incident) => {
+    const exists = incidents.some(i => i.id === incident.id);
+
+    try {
+      if (exists) {
+        const updated = await updateIncidentApi(incident.id, incident);
+        setIncidents(prev => prev.map(i => (i.id === updated.id ? updated : i)));
+        if (selectedIncidentForForm?.id === updated.id) {
+          setSelectedIncidentForForm(updated);
+        }
+        showToast(`پرونده حادثه ${updated.id} با موفقیت در سرور به‌روزرسانی شد.`, 'success');
+      } else {
+        const created = await createIncidentApi(incident);
+        setIncidents(prev => [created, ...prev]);
+        showToast(`گزارش حادثه جدید با شناسه ${created.id} و کدفرم ${created.formCode} در دیتابیس ثبت شد.`, 'success');
+
+        const newNotif: NotificationItem = {
+          id: `notif-${Date.now()}`,
+          incidentId: created.id,
+          title: `ثبت حادثه جدید در ${created.injuredPerson.department}`,
+          message: `مصدوم: ${created.injuredPerson.fullName} (${created.injuredPerson.personnelCode}) در شیفت ${SHIFT_LABELS[created.shift].title}. جهت تایید و امضای بخش سرپرست اقدام فرمایید.`,
+          department: created.injuredPerson.department,
+          severity: created.severity,
+          timestamp: new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }),
+          isRead: false,
+          targetRole: 'unit_supervisor',
+          targetUnit: created.injuredPerson.department
+        };
+
+        try {
+          const savedNotif = await createNotificationApi(newNotif);
+          setNotifications(prev => [savedNotif, ...prev]);
+        } catch {
+          setNotifications(prev => [newNotif, ...prev]);
+        }
+      }
+      setEditingIncident(null);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'خطا در ذخیره پرونده در سرور';
+      showToast(msg, 'danger');
+    }
   };
 
   // ثبت وضعیت بحرانی اضطراری
-  const handleEmergencySubmit = (emergencyIncident: Incident) => {
-    setIncidents(prev => [emergencyIncident, ...prev]);
+  const handleEmergencySubmit = async (emergencyIncident: Incident) => {
+    try {
+      const created = await createIncidentApi(emergencyIncident);
+      setIncidents(prev => [created, ...prev]);
 
-    // نوتیفیکیشن فوری بحرانی
-    const criticalNotif: NotificationItem = {
-      id: `notif-crit-${Date.now()}`,
-      incidentId: emergencyIncident.id,
-      title: `🚨 هشدار بحرانی: کد قرمز در ${emergencyIncident.injuredPerson.department}`,
-      message: `حادثه بحرانی در ${emergencyIncident.incidentGeneral.exactLocation} ثبت شد. تیم بهداری و سرپرست واحد سریعا اعزام گردند!`,
-      department: emergencyIncident.injuredPerson.department,
-      severity: 'critical',
-      timestamp: 'همین الان',
-      isRead: false,
-      targetRole: 'unit_supervisor',
-      targetUnit: emergencyIncident.injuredPerson.department
-    };
+      const criticalNotif: NotificationItem = {
+        id: `notif-crit-${Date.now()}`,
+        incidentId: created.id,
+        title: `🚨 هشدار بحرانی: کد قرمز در ${created.injuredPerson.department}`,
+        message: `حادثه بحرانی در ${created.incidentGeneral.exactLocation} ثبت شد. تیم بهداری و سرپرست واحد سریعا اعزام گردند!`,
+        department: created.injuredPerson.department,
+        severity: 'critical',
+        timestamp: 'همین الان',
+        isRead: false,
+        targetRole: 'unit_supervisor',
+        targetUnit: created.injuredPerson.department
+      };
 
-    setNotifications(prev => [criticalNotif, ...prev]);
-    showToast(`کد قرمز در واحد ${emergencyIncident.injuredPerson.department} فعال شد! نوتیفیکیشن ارسال گردید.`, 'danger');
+      try {
+        const savedNotif = await createNotificationApi(criticalNotif);
+        setNotifications(prev => [savedNotif, ...prev]);
+      } catch {
+        setNotifications(prev => [criticalNotif, ...prev]);
+      }
+
+      showToast(`کد قرمز در واحد ${created.injuredPerson.department} فعال شد! در پایگاه داده ثبت گردید.`, 'danger');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'خطا در ثبت وضعیت بحرانی';
+      showToast(msg, 'danger');
+    }
   };
 
   // امضای سریع سرپرست واحد
-  const handleQuickSignSupervisor = (incident: Incident) => {
-    const updated = {
+  const handleQuickSignSupervisor = async (incident: Incident) => {
+    const updated: Incident = {
       ...incident,
       supervisorSection: {
         ...incident.supervisorSection,
@@ -193,15 +229,80 @@ export default function App() {
         notes: incident.supervisorSection?.notes || 'بررسی و تایید شد.'
       }
     };
-    handleSaveIncident(updated);
-    showToast(`بخش سرپرست واحد برای پرونده ${incident.id} تایید و امضا شد.`, 'success');
+    await handleSaveIncident(updated);
+  };
+
+  // حذف تکی پرونده
+  const handleDeleteIncident = async (id: string) => {
+    try {
+      await deleteIncidentApi(id);
+      setIncidents(prev => prev.filter(i => i.id !== id));
+      if (selectedIncidentForForm?.id === id) {
+        setSelectedIncidentForForm(null);
+      }
+      showToast(`پرونده ${id} از پایگاه داده حذف شد.`, 'info');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'خطا در حذف پرونده';
+      showToast(msg, 'danger');
+    }
+  };
+
+  // حذف گروهی پرونده‌ها
+  const handleBulkDeleteIncidents = async (ids: string[]) => {
+    try {
+      const res = await bulkDeleteIncidentsApi(ids);
+      setIncidents(prev => prev.filter(i => !ids.includes(i.id)));
+      if (selectedIncidentForForm && ids.includes(selectedIncidentForForm.id)) {
+        setSelectedIncidentForForm(null);
+      }
+      showToast(`${res.deletedCount} پرونده با موفقیت حذف شدند.`, 'info');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'خطا در حذف گروهی';
+      showToast(msg, 'danger');
+    }
+  };
+
+  // بازنشانی به داده‌های اولیه
+  const handleResetToInitial = async () => {
+    try {
+      const res = await resetIncidentsApi();
+      setIncidents(res.incidents);
+      setSelectedIncidentForForm(res.incidents[0] || null);
+      setConfirmReset(false);
+      showToast('پایگاه داده حوادث با موفقیت به داده‌های اولیه بازنشانی شد.', 'success');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'خطا در بازنشانی اطلاعات';
+      showToast(msg, 'danger');
+    }
+  };
+
+  // خروجی JSON مستقیم از سرور
+  const handleExportJson = async () => {
+    try {
+      const payload = await exportIncidentsJsonApi();
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `accidents-export-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast('فایل خروجی JSON حوادث دانلود شد.', 'success');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'خطا در دریافت خروجی JSON';
+      showToast(msg, 'danger');
+    }
   };
 
   // محاسبه شاخص‌های جاری
   const metrics = calculateHseMetrics(incidents, settings);
 
   // بررسی آیا حادثه بحرانی نیازمند اقدام فوری داریم
-  const criticalUnresolved = incidents.filter(i => i.severity === 'critical' && (!i.supervisorSection.isSigned || i.hseSection.status === 'under_review'));
+  const criticalUnresolved = incidents.filter(
+    i => i.severity === 'critical' && (!i.supervisorSection.isSigned || i.hseSection.status === 'under_review')
+  );
 
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col font-['Vazirmatn',sans-serif] text-slate-800 antialiased selection:bg-cyan-500 selection:text-white pb-16">
@@ -330,11 +431,21 @@ export default function App() {
                     setCurrentTab('incidents');
                   }
                 }}
-                onMarkAsRead={(id) => {
+                onMarkAsRead={async (id) => {
                   setNotifications(prev => prev.map(n => n.id === id ? { ...n, isRead: true } : n));
+                  try {
+                    await markNotificationReadApi(id);
+                  } catch {
+                    // ignore
+                  }
                 }}
-                onMarkAllAsRead={() => {
+                onMarkAllAsRead={async () => {
                   setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+                  try {
+                    await markAllNotificationsReadApi();
+                  } catch {
+                    // ignore
+                  }
                 }}
               />
             </div>
@@ -407,7 +518,7 @@ export default function App() {
               >
                 <Monitor className="w-3.5 h-3.5 text-indigo-600" />
                 <span>نسخه ویندوز (Tauri 2)</span>
-                <span className="text-[10px] font-mono bg-indigo-200/60 px-1.5 py-0.2 rounded text-indigo-900 font-semibold">v1.0.0</span>
+                <span className="text-[10px] font-mono bg-indigo-200/60 px-1.5 py-0.2 rounded text-indigo-900 font-semibold">v1.2.3</span>
               </button>
 
               <button
@@ -434,102 +545,170 @@ export default function App() {
 
       {/* محتوای اصلی صفحه بر اساس تب فعال */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 flex-1 w-full">
-        {/* تب ۱: داشبورد تحلیلی و ضرایب FSI / AFR / ASR */}
-        {currentTab === 'analytics' && (
-          <AnalyticsPanel
-            incidents={incidents}
-            settings={settings}
-            onSelectIncident={(inc) => {
-              setSelectedIncidentForForm(inc);
-              setCurrentTab('form_preview');
-            }}
-          />
-        )}
-
-        {/* تب ۲: لیست حوادث ثبت شده کارخانه */}
-        {currentTab === 'incidents' && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-slate-800">
-                  دفتر ثبت و پیگیری حوادث در ۳ شیفت کاری
-                </h2>
-                <p className="text-xs text-slate-500">
-                  ثبت توسط افسران ایمنی، تایید توسط سرپرستان واحدها، و اقدامات درمانی بهداری کارخانه دانیال استیل
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => exportIncidentsToExcel(incidents, settings, metrics, 'HSE_Incidents_Log')}
-                  className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition cursor-pointer shadow-xs"
-                >
-                  <FileSpreadsheet className="w-4 h-4" />
-                  <span>دانلود فایل اکسل</span>
-                </button>
-              </div>
-            </div>
-
-            <IncidentListTable
-              incidents={incidents}
-              currentUser={currentUser}
-              settings={settings}
-              onViewOfficialForm={(inc) => {
-                setSelectedIncidentForForm(inc);
-              }}
-              onEditIncident={(inc) => {
-                setEditingIncident(inc);
-                setIsNewIncidentOpen(true);
-              }}
-              onQuickSignSupervisor={handleQuickSignSupervisor}
-            />
+        {loadError && (
+          <div className="mb-4 p-4 bg-rose-50 border border-rose-200 rounded-xl flex items-center justify-between text-xs text-rose-800">
+            <span className="font-bold">خطا در دریافت اطلاعات از سرور: {loadError}</span>
+            <button
+              onClick={() => void loadAllFromServer()}
+              className="flex items-center gap-1 px-3 py-1.5 bg-rose-600 text-white rounded-lg font-bold hover:bg-rose-700 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>تلاش مجدد</span>
+            </button>
           </div>
         )}
 
-        {/* تب ۳: پیش‌نمایش فرم رسمی پیوست F-HS-07-00 */}
-        {currentTab === 'form_preview' && (
-          <div className="space-y-4">
-            <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div>
-                <h3 className="font-bold text-base text-slate-800">
-                  پیش‌نمایش فرم چاپی استاندارد گزارش حادثه
-                </h3>
-                <p className="text-xs text-slate-500">
-                  فرمت پیوستی معتبر شرکت دانیال استیل با کدفرم F-HS-07-00 جهت بایگانی فیزیکی و بازرسی اداره کار
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-slate-600">انتخاب پرونده:</span>
-                <select
-                  value={selectedIncidentForForm?.id || incidents[0]?.id || ''}
-                  onChange={(e) => {
-                    const found = incidents.find(i => i.id === e.target.value);
-                    if (found) setSelectedIncidentForForm(found);
-                  }}
-                  className="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-800 cursor-pointer"
-                >
-                  {incidents.map(inc => (
-                    <option key={inc.id} value={inc.id}>
-                      {inc.id} - {inc.injuredPerson?.fullName} ({inc.injuredPerson?.department})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {selectedIncidentForForm ? (
-              <OfficialIncidentForm
-                incident={selectedIncidentForForm}
-                currentUserRole={currentUser.role}
-                onUpdateIncident={handleSaveIncident}
+        {isLoading ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-500 text-sm">
+            در حال بارگذاری اطلاعات حوادث از پایگاه داده کارخانه...
+          </div>
+        ) : (
+          <>
+            {/* تب ۱: داشبورد تحلیلی و ضرایب FSI / AFR / ASR */}
+            {currentTab === 'analytics' && (
+              <AnalyticsPanel
+                incidents={incidents}
+                settings={settings}
+                onSelectIncident={(inc) => {
+                  setSelectedIncidentForForm(inc);
+                  setCurrentTab('form_preview');
+                }}
               />
-            ) : (
-              <div className="p-12 text-center bg-white rounded-xl border border-slate-200 text-slate-400">
-                پرونده‌ای جهت نمایش فرم انتخاب نشده است.
+            )}
+
+            {/* تب ۲: لیست حوادث ثبت شده کارخانه */}
+            {currentTab === 'incidents' && (
+              <div className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-800">
+                      دفتر ثبت و پیگیری حوادث در ۳ شیفت کاری
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      ثبت توسط افسران ایمنی، تایید توسط سرپرستان واحدها، و اقدامات درمانی بهداری کارخانه دانیال استیل
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      onClick={() => void handleExportJson()}
+                      className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl text-xs font-bold transition cursor-pointer"
+                    >
+                      <FileJson className="w-4 h-4 text-cyan-700" />
+                      <span>خروجی JSON</span>
+                    </button>
+
+                    <button
+                      onClick={() => exportIncidentsToExcel(incidents, settings, metrics, 'HSE_Incidents_Log')}
+                      className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition cursor-pointer shadow-xs"
+                    >
+                      <FileSpreadsheet className="w-4 h-4" />
+                      <span>دانلود فایل اکسل</span>
+                    </button>
+
+                    {currentUser.role === 'hse_manager' && (
+                      confirmReset ? (
+                        <div className="flex items-center gap-1.5 bg-amber-50 border border-amber-300 px-2.5 py-1.5 rounded-xl text-xs">
+                          <span className="font-bold text-amber-900">بازنشانی به داده‌های اولیه؟</span>
+                          <button
+                            onClick={() => void handleResetToInitial()}
+                            className="px-2 py-0.5 bg-amber-600 text-white rounded font-bold hover:bg-amber-700 cursor-pointer"
+                          >
+                            بله
+                          </button>
+                          <button
+                            onClick={() => setConfirmReset(false)}
+                            className="px-2 py-0.5 bg-white text-slate-700 border border-slate-300 rounded hover:bg-slate-100 cursor-pointer"
+                          >
+                            انصراف
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => setConfirmReset(true)}
+                          className="flex items-center gap-1.5 px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-bold transition cursor-pointer"
+                          title="بازنشانی پایگاه داده به ۵ پرونده نمونه اولیه"
+                        >
+                          <RotateCcw className="w-4 h-4" />
+                          <span>بازنشانی اولیه</span>
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+
+                <IncidentListTable
+                  incidents={incidents}
+                  currentUser={currentUser}
+                  settings={settings}
+                  onViewOfficialForm={(inc) => {
+                    setSelectedIncidentForForm(inc);
+                  }}
+                  onEditIncident={(inc) => {
+                    setEditingIncident(inc);
+                    setIsNewIncidentOpen(true);
+                  }}
+                  onQuickSignSupervisor={(inc) => {
+                    void handleQuickSignSupervisor(inc);
+                  }}
+                  onDeleteIncident={(id) => {
+                    void handleDeleteIncident(id);
+                  }}
+                  onBulkDeleteIncidents={(ids) => {
+                    void handleBulkDeleteIncidents(ids);
+                  }}
+                />
               </div>
             )}
-          </div>
+
+            {/* تب ۳: پیش‌نمایش فرم رسمی پیوست F-HS-07-00 */}
+            {currentTab === 'form_preview' && (
+              <div className="space-y-4">
+                <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-bold text-base text-slate-800">
+                      پیش‌نمایش فرم چاپی استاندارد گزارش حادثه
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      فرمت پیوستی معتبر شرکت دانیال استیل با کدفرم F-HS-07-00 جهت بایگانی فیزیکی و بازرسی اداره کار
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-600">انتخاب پرونده:</span>
+                    <select
+                      value={selectedIncidentForForm?.id || incidents[0]?.id || ''}
+                      onChange={(e) => {
+                        const found = incidents.find(i => i.id === e.target.value);
+                        if (found) setSelectedIncidentForForm(found);
+                      }}
+                      className="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-800 cursor-pointer"
+                    >
+                      {incidents.map(inc => (
+                        <option key={inc.id} value={inc.id}>
+                          {inc.id} - {inc.injuredPerson?.fullName} ({inc.injuredPerson?.department})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {selectedIncidentForForm ? (
+                  <OfficialIncidentForm
+                    incident={selectedIncidentForForm}
+                    currentUserRole={currentUser.role}
+                    onUpdateIncident={(inc) => {
+                      void handleSaveIncident(inc);
+                    }}
+                  />
+                ) : (
+                  <div className="p-12 text-center bg-white rounded-xl border border-slate-200 text-slate-400">
+                    پرونده‌ای جهت نمایش فرم انتخاب نشده است.
+                  </div>
+                )}
+              </div>
+            )}
+          </>
         )}
       </main>
 
@@ -541,7 +720,9 @@ export default function App() {
               incident={selectedIncidentForForm}
               onClose={() => setSelectedIncidentForForm(null)}
               currentUserRole={currentUser.role}
-              onUpdateIncident={handleSaveIncident}
+              onUpdateIncident={(inc) => {
+                void handleSaveIncident(inc);
+              }}
               isPrintModal={true}
             />
           </div>
@@ -555,7 +736,9 @@ export default function App() {
           setIsNewIncidentOpen(false);
           setEditingIncident(null);
         }}
-        onSave={handleSaveIncident}
+        onSave={(inc) => {
+          void handleSaveIncident(inc);
+        }}
         settings={settings}
         currentUser={currentUser}
         initialIncident={editingIncident}
@@ -568,7 +751,9 @@ export default function App() {
         settings={settings}
         currentShift={activeShift}
         currentOfficerName={currentUser.name}
-        onEmergencySubmit={handleEmergencySubmit}
+        onEmergencySubmit={(inc) => {
+          void handleEmergencySubmit(inc);
+        }}
       />
 
       {/* مدال مدیریت دسترسی و ماتریس مجوزها */}
@@ -589,9 +774,15 @@ export default function App() {
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
         settings={settings}
-        onSaveSettings={(newSettings) => {
-          setSettings(newSettings);
-          showToast('تنظیمات پایه‌ای کارخانه و نفر-ساعت با موفقیت ذخیره شد.', 'success');
+        onSaveSettings={async (newSettings) => {
+          try {
+            const saved = await saveSettingsApi(newSettings);
+            setSettings(saved);
+            showToast('تنظیمات پایه‌ای کارخانه و نفر-ساعت با موفقیت در سرور ذخیره شد.', 'success');
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : 'خطا در ذخیره تنظیمات';
+            showToast(msg, 'danger');
+          }
         }}
       />
 
@@ -599,7 +790,7 @@ export default function App() {
       <TauriBuildInfoModal
         isOpen={isTauriModalOpen}
         onClose={() => setIsTauriModalOpen(false)}
-        currentVersion="1.0.0"
+        currentVersion="1.2.3"
       />
     </div>
   );

@@ -65,6 +65,21 @@ export interface Incident {
   supervisorSection: SupervisorSection;
   hseSection: HseSection;
 
+  // فیلدهای مسطح منطبق با ساختار جدول SQLite
+  date?: string;
+  time?: string;
+  location?: string;
+  zone?: string;
+  incidentType?: string;
+  description?: string;
+  injuredPersonnel?: string;
+  witnessNames?: string;
+  rootCause?: string;
+  correctiveActions?: string;
+  preventiveActions?: string;
+  status?: string;
+  reportedBy?: string;
+
   createdAt: string;
   updatedAt: string;
 }

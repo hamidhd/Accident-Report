@@ -1,20 +1,13 @@
 import React, { useState } from 'react';
-import { Incident, FactorySettings, UserProfile, ShiftType } from '../types';
+import { Incident, FactorySettings, UserProfile } from '../types';
 import { SHIFT_LABELS, SEVERITY_LABELS, INCIDENT_TYPE_LABELS } from '../utils/hseMetrics';
 import { 
   Search, 
-  Filter, 
-  Printer, 
   Edit3, 
-  Eye, 
   CheckCircle, 
   Clock, 
   FileText, 
-  AlertCircle,
-  ShieldCheck,
-  ChevronLeft,
-  ChevronRight,
-  Sparkles
+  Trash2,
 } from 'lucide-react';
 
 interface Props {
@@ -24,20 +17,26 @@ interface Props {
   onViewOfficialForm: (incident: Incident) => void;
   onEditIncident: (incident: Incident) => void;
   onQuickSignSupervisor?: (incident: Incident) => void;
+  onDeleteIncident?: (id: string) => void;
+  onBulkDeleteIncidents?: (ids: string[]) => void;
 }
 
 export const IncidentListTable: React.FC<Props> = ({
   incidents,
   currentUser,
-  settings,
   onViewOfficialForm,
   onEditIncident,
-  onQuickSignSupervisor
+  onQuickSignSupervisor,
+  onDeleteIncident,
+  onBulkDeleteIncidents
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedShift, setSelectedShift] = useState<string>('all');
   const [selectedSeverity, setSelectedSeverity] = useState<string>('all');
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState<boolean>(false);
 
   const filtered = incidents.filter(inc => {
     // جستجو در نام، کد پرسنلی، محل، یا شناسه
@@ -59,6 +58,26 @@ export const IncidentListTable: React.FC<Props> = ({
     return true;
   });
 
+  const filteredIds = filtered.map(inc => inc.id);
+  const allFilteredSelected =
+    filteredIds.length > 0 && filteredIds.every(id => selectedIds.includes(id));
+
+  const toggleSelectAll = () => {
+    if (allFilteredSelected) {
+      setSelectedIds(prev => prev.filter(id => !filteredIds.includes(id)));
+    } else {
+      setSelectedIds(prev => Array.from(new Set([...prev, ...filteredIds])));
+    }
+  };
+
+  const toggleSelectOne = (id: string) => {
+    setSelectedIds(prev =>
+      prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
+    );
+  };
+
+  const canDelete = currentUser.role === 'hse_manager' || currentUser.role === 'safety_officer';
+
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
       {/* فیلترها و سرچ‌بار */}
@@ -77,6 +96,41 @@ export const IncidentListTable: React.FC<Props> = ({
 
         {/* فیلترهای کناری */}
         <div className="flex flex-wrap items-center gap-2">
+          {canDelete && onBulkDeleteIncidents && selectedIds.length > 0 && (
+            confirmBulkDelete ? (
+              <div className="flex items-center gap-1.5 bg-rose-50 border border-rose-300 px-2.5 py-1.5 rounded-xl text-xs">
+                <span className="font-bold text-rose-800">حذف {selectedIds.length} مورد؟</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onBulkDeleteIncidents(selectedIds);
+                    setSelectedIds([]);
+                    setConfirmBulkDelete(false);
+                  }}
+                  className="px-2 py-0.5 bg-rose-600 text-white rounded-md font-bold hover:bg-rose-700 cursor-pointer"
+                >
+                  تایید
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkDelete(false)}
+                  className="px-2 py-0.5 bg-white text-slate-700 border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer"
+                >
+                  لغو
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmBulkDelete(true)}
+                className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>حذف گروهی ({selectedIds.length})</span>
+              </button>
+            )
+          )}
+
           {/* فیلتر شیفت */}
           <select
             value={selectedShift}
@@ -120,6 +174,17 @@ export const IncidentListTable: React.FC<Props> = ({
         <table className="w-full text-right text-xs">
           <thead>
             <tr className="bg-slate-100/70 border-b border-slate-200 text-slate-600 font-bold">
+              {canDelete && onBulkDeleteIncidents && (
+                <th className="p-3.5 w-10 text-center">
+                  <input
+                    type="checkbox"
+                    checked={allFilteredSelected}
+                    onChange={toggleSelectAll}
+                    aria-label="انتخاب همه"
+                    className="rounded text-cyan-600 focus:ring-cyan-500 cursor-pointer"
+                  />
+                </th>
+              )}
               <th className="p-3.5">شناسه و کد فرم</th>
               <th className="p-3.5">مصدوم و واحد</th>
               <th className="p-3.5">شیفت کاری</th>
@@ -133,7 +198,7 @@ export const IncidentListTable: React.FC<Props> = ({
           <tbody className="divide-y divide-slate-200">
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={8} className="p-8 text-center text-slate-400">
+                <td colSpan={canDelete && onBulkDeleteIncidents ? 9 : 8} className="p-8 text-center text-slate-400">
                   موردی مطابق با فیلترهای جستجو یافت نشد.
                 </td>
               </tr>
@@ -143,9 +208,22 @@ export const IncidentListTable: React.FC<Props> = ({
                 const severityInfo = SEVERITY_LABELS[inc.severity];
                 const isSigned = inc.supervisorSection?.isSigned;
                 const lostDays = inc.hseSection?.lostWorkdays || 0;
+                const isSelected = selectedIds.includes(inc.id);
 
                 return (
-                  <tr key={inc.id} className="hover:bg-slate-50/80 transition">
+                  <tr key={inc.id} className={`hover:bg-slate-50/80 transition ${isSelected ? 'bg-cyan-50/40' : ''}`}>
+                    {canDelete && onBulkDeleteIncidents && (
+                      <td className="p-3.5 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelectOne(inc.id)}
+                          aria-label={`انتخاب ${inc.id}`}
+                          className="rounded text-cyan-600 focus:ring-cyan-500 cursor-pointer"
+                        />
+                      </td>
+                    )}
+
                     {/* شناسه و فرم */}
                     <td className="p-3.5">
                       <div className="font-bold text-slate-900 font-mono">{inc.id}</div>
@@ -245,6 +323,37 @@ export const IncidentListTable: React.FC<Props> = ({
                         >
                           <Edit3 className="w-4 h-4" />
                         </button>
+
+                        {canDelete && onDeleteIncident && (
+                          confirmDeleteId === inc.id ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                onClick={() => {
+                                  onDeleteIncident(inc.id);
+                                  setConfirmDeleteId(null);
+                                  setSelectedIds(prev => prev.filter(item => item !== inc.id));
+                                }}
+                                className="px-2 py-1 bg-rose-600 text-white rounded text-[10px] font-bold hover:bg-rose-700 cursor-pointer"
+                              >
+                                حذف
+                              </button>
+                              <button
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-1.5 py-1 bg-slate-100 text-slate-600 rounded text-[10px] hover:bg-slate-200 cursor-pointer"
+                              >
+                                لغو
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => setConfirmDeleteId(inc.id)}
+                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                              title="حذف پرونده"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )
+                        )}
                       </div>
                     </td>
                   </tr>
