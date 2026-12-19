@@ -19,6 +19,7 @@ interface Props {
   onQuickSignSupervisor?: (incident: Incident) => void;
   onDeleteIncident?: (id: string) => void;
   onBulkDeleteIncidents?: (ids: string[]) => void;
+  onUpdateLostWorkdays?: (incidentId: string, days: number) => void;
 }
 
 export const IncidentListTable: React.FC<Props> = ({
@@ -28,7 +29,8 @@ export const IncidentListTable: React.FC<Props> = ({
   onEditIncident,
   onQuickSignSupervisor,
   onDeleteIncident,
-  onBulkDeleteIncidents
+  onBulkDeleteIncidents,
+  onUpdateLostWorkdays
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedShift, setSelectedShift] = useState<string>('all');
@@ -293,9 +295,29 @@ export const IncidentListTable: React.FC<Props> = ({
                       )}
                     </td>
 
-                    {/* استراحت کاری */}
+                    {/* استراحت کاری (قابل ویرایش مستقیم) */}
                     <td className="p-3.5">
-                      {lostDays > 0 ? (
+                      {onUpdateLostWorkdays && (currentUser.role === 'hse_manager' || currentUser.role === 'safety_officer' || currentUser.role === 'clinic_officer') ? (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            min="0"
+                            max="365"
+                            value={lostDays}
+                            onChange={(e) => {
+                              const days = Math.max(0, Number(e.target.value) || 0);
+                              onUpdateLostWorkdays(inc.id, days);
+                            }}
+                            aria-label={`روزهای از دست رفته ${inc.id}`}
+                            className={`w-14 px-1.5 py-1 rounded border text-xs font-bold font-mono text-center ${
+                              lostDays > 0
+                                ? 'bg-amber-50 border-amber-400 text-amber-900'
+                                : 'bg-white border-slate-300 text-slate-700'
+                            }`}
+                          />
+                          <span className="text-[11px] text-slate-600 font-medium">روز</span>
+                        </div>
+                      ) : lostDays > 0 ? (
                         <span className="font-bold text-amber-800 bg-amber-100/70 px-2 py-0.5 rounded border border-amber-300">
                           {lostDays} روز غیبت
                         </span>

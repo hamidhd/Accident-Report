@@ -40,6 +40,7 @@ export const EmergencyAlertModal: React.FC<Props> = ({
   const [needsAmbulance, setNeedsAmbulance] = useState<boolean>(true);
   const [isPowerCutoffNeeded, setIsPowerCutoffNeeded] = useState<boolean>(false);
   const [quickDescription, setQuickDescription] = useState<string>('');
+  const [lostWorkdays, setLostWorkdays] = useState<number>(0);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
 
   if (!isOpen) return null;
@@ -119,7 +120,7 @@ export const EmergencyAlertModal: React.FC<Props> = ({
       },
       hseSection: {
         clinicActions: needsAmbulance ? 'آماده‌باش تیم بهداری و اعزام آمبولانس به محل حادثه' : 'اعزام کارشناس بهداشت',
-        lostWorkdays: 14,
+        lostWorkdays: Math.max(0, Number(lostWorkdays) || 0),
         hseOfficerName: currentOfficerName,
         hseRegistrationDate: dateStr,
         status: 'under_review'
@@ -293,18 +294,40 @@ export const EmergencyAlertModal: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* شرح مختصر بحران */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              شرح وضعیت و نیازهای فوری صحنه
-            </label>
-            <textarea
-              rows={2}
-              placeholder="مثلاً: وضعیت هوشیاری، نیاز به تجهیزات نجات، محل قرارگیری فعلی مصدوم..."
-              value={quickDescription}
-              onChange={(e) => setQuickDescription(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 focus:ring-2 focus:ring-rose-500"
-            ></textarea>
+          {/* روزهای از دست رفته کاری (تخمینی) و شرح مختصر */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="p-3 bg-amber-50 rounded-xl border border-amber-300">
+              <label className="block text-xs font-bold text-amber-950 mb-1">
+                روزهای از دست رفته تخمینی (LTI)
+              </label>
+              <p className="text-[10px] text-amber-800 mb-1.5">
+                تاثیر مستقیم بر شاخص ASR و FSI
+              </p>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  min="0"
+                  max="365"
+                  value={lostWorkdays}
+                  onChange={(e) => setLostWorkdays(Math.max(0, Number(e.target.value) || 0))}
+                  className="w-full px-3 py-1.5 bg-white border border-amber-400 rounded-lg text-sm font-bold text-amber-950 font-mono text-center"
+                />
+                <span className="text-xs font-bold text-amber-900">روز</span>
+              </div>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                شرح وضعیت و نیازهای فوری صحنه
+              </label>
+              <textarea
+                rows={2}
+                placeholder="مثلاً: وضعیت هوشیاری، نیاز به تجهیزات نجات، محل قرارگیری فعلی مصدوم..."
+                value={quickDescription}
+                onChange={(e) => setQuickDescription(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 focus:ring-2 focus:ring-rose-500"
+              ></textarea>
+            </div>
           </div>
 
           {/* دکمه‌های تایید و ارسال */}

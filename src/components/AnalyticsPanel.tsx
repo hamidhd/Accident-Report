@@ -16,19 +16,23 @@ import {
   HelpCircle,
   Building2,
   Activity,
-  Layers
+  Layers,
+  Edit3,
+  ChevronUp
 } from 'lucide-react';
 
 interface Props {
   incidents: Incident[];
   settings: FactorySettings;
   onSelectIncident?: (incident: Incident) => void;
+  onUpdateLostWorkdays?: (incidentId: string, days: number) => void;
 }
 
-export const AnalyticsPanel: React.FC<Props> = ({ incidents, settings, onSelectIncident }) => {
+export const AnalyticsPanel: React.FC<Props> = ({ incidents, settings, onSelectIncident, onUpdateLostWorkdays }) => {
   const [selectedShiftFilter, setSelectedShiftFilter] = useState<string>('all');
   const [selectedDeptFilter, setSelectedDeptFilter] = useState<string>('all');
   const [showFormulaGuide, setShowFormulaGuide] = useState<boolean>(false);
+  const [showLostDaysEditor, setShowLostDaysEditor] = useState<boolean>(false);
 
   // فیلتر داده‌ها
   const filteredIncidents = incidents.filter(inc => {
@@ -96,6 +100,21 @@ export const AnalyticsPanel: React.FC<Props> = ({ incidents, settings, onSelectI
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* دکمه ورود و ویرایش سریع روزهای از دست رفته */}
+          {onUpdateLostWorkdays && (
+            <button
+              onClick={() => setShowLostDaysEditor(!showLostDaysEditor)}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs md:text-sm font-bold border transition cursor-pointer ${
+                showLostDaysEditor
+                  ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
+                  : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+              }`}
+            >
+              <Edit3 className="w-4 h-4" />
+              <span>ورود روزهای از دست رفته ({metrics.totalLostWorkdays} روز)</span>
+            </button>
+          )}
+
           {/* دکمه راهنمای فرمول‌ها */}
           <button
             onClick={() => setShowFormulaGuide(!showFormulaGuide)}
@@ -233,20 +252,30 @@ export const AnalyticsPanel: React.FC<Props> = ({ incidents, settings, onSelectI
         </div>
 
         {/* ضریب شدت حوادث (ASR) */}
-        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-slate-600">ضریب شدت حوادث (ASR)</span>
-            <div className="p-1.5 bg-amber-50 text-amber-600 rounded-md">
-              <Activity className="w-4 h-4" />
+        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-bold text-slate-600">ضریب شدت حوادث (ASR)</span>
+              <div className="p-1.5 bg-amber-50 text-amber-600 rounded-md">
+                <Activity className="w-4 h-4" />
+              </div>
+            </div>
+            <div className="flex items-baseline gap-2">
+              <span className="text-3xl font-black text-slate-800">{metrics.asr}</span>
+              <span className="text-xs text-slate-400">به ازای ۱K ساعت</span>
             </div>
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-black text-slate-800">{metrics.asr}</span>
-            <span className="text-xs text-slate-400">به ازای ۱K ساعت</span>
-          </div>
           <div className="mt-3 text-[11px] text-slate-500 flex items-center justify-between pt-2 border-t border-slate-100">
-            <span>روزهای استراحت کاری:</span>
-            <span className="font-bold text-amber-700">{metrics.totalLostWorkdays} روز تلف شده</span>
+            <span>روزهای از دست رفته: <strong className="text-amber-700">{metrics.totalLostWorkdays} روز</strong></span>
+            {onUpdateLostWorkdays && (
+              <button
+                type="button"
+                onClick={() => setShowLostDaysEditor(!showLostDaysEditor)}
+                className="text-amber-800 hover:text-amber-950 font-bold underline cursor-pointer"
+              >
+                {showLostDaysEditor ? 'بستن ویرایش' : 'ورود / ویرایش'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -268,6 +297,116 @@ export const AnalyticsPanel: React.FC<Props> = ({ incidents, settings, onSelectI
           </div>
         </div>
       </div>
+
+      {/* پنل بازشونده ورود مستقیم روزهای از دست رفته کاری (LTI) برای محاسبه آنی ASR و FSI */}
+      {showLostDaysEditor && onUpdateLostWorkdays && (
+        <div className="bg-amber-50/70 border border-amber-300 rounded-xl p-4 md:p-5 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-amber-200 pb-3">
+            <div>
+              <h3 className="font-bold text-amber-950 text-sm md:text-base flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-amber-700" />
+                <span>ثبت و اصلاح مستقیم روزهای از دست رفته کاری (Lost Workdays)</span>
+              </h3>
+              <p className="text-xs text-amber-800 mt-0.5">
+                با تغییر مقدار روزهای استراحت پزشکی هر پرونده، شاخص‌های <strong>ASR</strong>، <strong>FSI</strong> و گزارش اکسل در لحظه به‌روزرسانی و در پایگاه داده ذخیره می‌شوند.
+              </p>
+            </div>
+            <div className="flex items-center gap-3 text-xs">
+              <div className="bg-white px-3 py-1.5 rounded-lg border border-amber-300 font-bold text-amber-950">
+                جمع کل: <span className="font-mono text-sm">{metrics.totalLostWorkdays}</span> روز
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLostDaysEditor(false)}
+                className="flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg font-bold cursor-pointer"
+              >
+                <ChevronUp className="w-4 h-4" />
+                <span>بستن</span>
+              </button>
+            </div>
+          </div>
+
+          {filteredIncidents.length === 0 ? (
+            <div className="p-6 text-center text-xs text-amber-800 bg-white rounded-lg border border-amber-200">
+              هیچ پرونده حادثه‌ای در فیلتر انتخابی وجود ندارد. ابتدا یک حادثه ثبت کنید.
+            </div>
+          ) : (
+            <div className="overflow-x-auto bg-white rounded-xl border border-amber-200">
+              <table className="w-full text-right text-xs">
+                <thead>
+                  <tr className="bg-amber-100/70 border-b border-amber-200 text-amber-950 font-bold">
+                    <th className="p-3">شناسه پرونده</th>
+                    <th className="p-3">نام مصدوم و واحد</th>
+                    <th className="p-3">تاریخ حادثه</th>
+                    <th className="p-3">شدت</th>
+                    <th className="p-3">تعداد روزهای از دست رفته کاری (LTI)</th>
+                    <th className="p-3 text-center">فرم</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-amber-100">
+                  {filteredIncidents.map((inc) => {
+                    const days = inc.hseSection?.lostWorkdays || 0;
+                    const sevInfo = SEVERITY_LABELS[inc.severity];
+                    return (
+                      <tr key={inc.id} className="hover:bg-amber-50/40 transition">
+                        <td className="p-3 font-mono font-bold text-slate-800">{inc.id}</td>
+                        <td className="p-3">
+                          <div className="font-bold text-slate-800">{inc.injuredPerson?.fullName || 'نامشخص'}</div>
+                          <div className="text-[11px] text-slate-500">{inc.injuredPerson?.department}</div>
+                        </td>
+                        <td className="p-3 font-mono text-slate-600">{inc.incidentGeneral?.incidentDate || '—'}</td>
+                        <td className="p-3">
+                          <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold border ${sevInfo.bg} ${sevInfo.color}`}>
+                            {sevInfo.label.split(' ')[0]}
+                          </span>
+                        </td>
+                        <td className="p-3">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onUpdateLostWorkdays(inc.id, Math.max(0, days - 1))}
+                              className="w-6 h-6 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold flex items-center justify-center border border-slate-300 cursor-pointer"
+                            >
+                              -
+                            </button>
+                            <input
+                              type="number"
+                              min="0"
+                              max="365"
+                              value={days}
+                              onChange={(e) => onUpdateLostWorkdays(inc.id, Math.max(0, Number(e.target.value) || 0))}
+                              className="w-16 px-2 py-1 border border-amber-400 rounded-lg text-center font-mono font-bold text-slate-900 bg-white"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => onUpdateLostWorkdays(inc.id, Math.min(365, days + 1))}
+                              className="w-6 h-6 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold flex items-center justify-center border border-slate-300 cursor-pointer"
+                            >
+                              +
+                            </button>
+                            <span className="text-[11px] text-slate-600">روز</span>
+                          </div>
+                        </td>
+                        <td className="p-3 text-center">
+                          {onSelectIncident && (
+                            <button
+                              type="button"
+                              onClick={() => onSelectIncident(inc)}
+                              className="text-cyan-700 hover:text-cyan-900 font-bold underline cursor-pointer"
+                            >
+                              مشاهده فرم
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* نمودارهای تحلیلی ۳ شیفت، نوع حادثه و توزیع واحدها */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

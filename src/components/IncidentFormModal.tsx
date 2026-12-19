@@ -23,16 +23,18 @@ interface Props {
   initialIncident?: Incident | null;
 }
 
-export const IncidentFormModal: React.FC<Props> = ({
-  isOpen,
+export const IncidentFormModal: React.FC<Props> = (props) => {
+  if (!props.isOpen) return null;
+  return <IncidentFormModalInner key={props.initialIncident?.id || 'new'} {...props} />;
+};
+
+const IncidentFormModalInner: React.FC<Props> = ({
   onClose,
   onSave,
   settings,
   currentUser,
   initialIncident
 }) => {
-  if (!isOpen) return null;
-
   const isEditing = Boolean(initialIncident);
 
   // پیش‌فرض زمان و تاریخ
@@ -157,7 +159,7 @@ export const IncidentFormModal: React.FC<Props> = ({
       },
       hseSection: {
         clinicActions: clinicActions || 'شستشو و معاینه در بهداری کارخانه',
-        lostWorkdays: Number(lostWorkdays) || 0,
+        lostWorkdays: Math.max(0, Number(lostWorkdays) || 0),
         hseOfficerName: currentUser.role === 'hse_manager' ? currentUser.name : 'مهندس حمید رفیعیان',
         hseRegistrationDate: incidentDate,
         status: hseStatus
@@ -235,7 +237,7 @@ export const IncidentFormModal: React.FC<Props> = ({
             }`}
           >
             <Stethoscope className="w-4 h-4" />
-            <span>اقدامات خانه بهداشت و استراحت (HSE)</span>
+            <span>اقدامات خانه بهداشت و استراحت ({lostWorkdays} روز)</span>
           </button>
         </div>
 
@@ -244,8 +246,8 @@ export const IncidentFormModal: React.FC<Props> = ({
           {/* تب ۱: اطلاعات مصدوم و حادثه */}
           {activeTab === 'general' && (
             <div className="space-y-5">
-              {/* بخش انتخاب شیفت و درجه شدت */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200">
+              {/* بخش انتخاب شیفت، درجه شدت و روزهای از دست رفته */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">شیفت ثبت حادثه</label>
                   <select
@@ -282,6 +284,24 @@ export const IncidentFormModal: React.FC<Props> = ({
                     <option value="severe">شدید (ارجاع به بیمارستان)</option>
                     <option value="critical">بحرانی (کد قرمز / نقص عضو)</option>
                   </select>
+                </div>
+
+                <div className="bg-amber-50 p-2 rounded-lg border border-amber-300">
+                  <label className="block text-[11px] font-bold text-amber-950 mb-1">
+                    روزهای از دست رفته کاری (LTI)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min="0"
+                      max="365"
+                      value={lostWorkdays}
+                      onChange={(e) => setLostWorkdays(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full px-2.5 py-1.5 bg-white border border-amber-400 rounded-lg text-xs font-bold text-amber-950 font-mono text-center"
+                      title="تاثیر مستقیم بر محاسبه شاخص‌های ASR و FSI"
+                    />
+                    <span className="text-[11px] font-bold text-amber-900 shrink-0">روز</span>
+                  </div>
                 </div>
               </div>
 

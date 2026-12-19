@@ -689,6 +689,21 @@ export function getUsers(): UserProfile[] {
   return rows.map((r) => JSON.parse(r.payload) as UserProfile);
 }
 
+export function upsertUser(user: UserProfile): UserProfile {
+  const db = getDb();
+  db.prepare(`
+    INSERT INTO app_users (id, payload) VALUES (?, ?)
+    ON CONFLICT(id) DO UPDATE SET payload = excluded.payload
+  `).run(user.id, JSON.stringify(user));
+  return user;
+}
+
+export function deleteUser(id: string): boolean {
+  const db = getDb();
+  const res = db.prepare('DELETE FROM app_users WHERE id = ?').run(id);
+  return Number(res.changes) > 0;
+}
+
 export function getNotifications(): NotificationItem[] {
   const db = getDb();
   const rows = db

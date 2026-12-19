@@ -124,6 +124,19 @@ export async function fetchUsersApi(): Promise<UserProfile[]> {
   return apiRequest<UserProfile[]>('api/users');
 }
 
+export async function saveUserApi(user: UserProfile): Promise<UserProfile> {
+  return apiRequest<UserProfile>('api/users', {
+    method: 'POST',
+    body: JSON.stringify(user),
+  });
+}
+
+export async function deleteUserApi(id: string): Promise<{ deleted: boolean; id: string }> {
+  return apiRequest<{ deleted: boolean; id: string }>(`api/users/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function fetchNotificationsApi(): Promise<NotificationItem[]> {
   return apiRequest<NotificationItem[]>('api/notifications');
 }

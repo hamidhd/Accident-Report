@@ -6,6 +6,7 @@ interface Props {
   incident: Incident;
   onClose?: () => void;
   onUpdateIncident?: (updated: Incident) => void;
+  onUpdateLostWorkdays?: (incidentId: string, days: number) => void;
   currentUserRole?: string;
   isPrintModal?: boolean;
 }
@@ -14,6 +15,7 @@ export const OfficialIncidentForm: React.FC<Props> = ({
   incident,
   onClose,
   onUpdateIncident,
+  onUpdateLostWorkdays,
   currentUserRole = 'hse_manager',
   isPrintModal = false
 }) => {
@@ -293,11 +295,38 @@ export const OfficialIncidentForm: React.FC<Props> = ({
           </div>
 
           <div className="p-3 text-xs md:text-sm min-h-[90px] flex flex-col">
-            <div className="font-bold mb-1.5 flex items-center justify-between">
+            <div className="font-bold mb-1.5 flex flex-wrap items-center justify-between gap-2">
               <span>اقدامات انجام شده در خانه بهداشت :</span>
-              <span className="text-[11px] font-normal text-slate-600">
+              <span className="hidden print:inline text-[11px] font-normal text-slate-700">
                 روزهای استراحت کاری ثبت شده: <strong className="text-black font-bold">{incident.hseSection?.lostWorkdays || 0} روز</strong>
               </span>
+              <div className="flex items-center gap-1.5 no-print">
+                <span className="text-[11px] text-slate-600">تعداد روزهای از دست رفته کاری (تغییر در لحظه):</span>
+                <input
+                  type="number"
+                  min="0"
+                  max="365"
+                  value={incident.hseSection?.lostWorkdays || 0}
+                  onChange={(e) => {
+                    const days = Math.max(0, Number(e.target.value) || 0);
+                    if (onUpdateLostWorkdays) {
+                      onUpdateLostWorkdays(incident.id, days);
+                    } else if (onUpdateIncident) {
+                      onUpdateIncident({
+                        ...incident,
+                        hseSection: {
+                          ...incident.hseSection,
+                          lostWorkdays: days
+                        },
+                        updatedAt: new Date().toISOString()
+                      });
+                    }
+                  }}
+                  className="w-16 px-2 py-0.5 border border-slate-400 rounded text-xs font-bold text-center bg-white font-mono shadow-inner"
+                  title="تغییر در لحظه تعداد روزهای از دست رفته جهت آپدیت شاخص FSI"
+                />
+                <span className="text-xs font-bold text-black">روز</span>
+              </div>
             </div>
             <div className="text-slate-800 font-medium leading-relaxed flex-1 whitespace-pre-wrap">
               {incident.hseSection?.clinicActions || '—'}

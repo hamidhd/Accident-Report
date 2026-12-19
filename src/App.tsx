@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   Incident, 
   FactorySettings, 
@@ -23,6 +23,8 @@ import {
   fetchSettingsApi,
   saveSettingsApi,
   fetchUsersApi,
+  saveUserApi,
+  deleteUserApi,
   fetchNotificationsApi,
   createNotificationApi,
   markNotificationReadApi,
@@ -38,7 +40,6 @@ import { EmergencyAlertModal } from './components/EmergencyAlertModal';
 import { NotificationCenter } from './components/NotificationCenter';
 import { UserAccessManager } from './components/UserAccessManager';
 import { FactorySettingsModal } from './components/FactorySettingsModal';
-import { TauriBuildInfoModal } from './components/TauriBuildInfoModal';
 
 import { 
   Bell, 
@@ -79,7 +80,6 @@ export default function App() {
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isAccessManagerOpen, setIsAccessManagerOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [isTauriModalOpen, setIsTauriModalOpen] = useState(false);
   
   // پرونده فعال جهت مشاهده فرم رسمی یا ویرایش
   const [selectedIncidentForForm, setSelectedIncidentForForm] = useState<Incident | null>(null);
@@ -135,6 +135,56 @@ export default function App() {
   useEffect(() => {
     void loadAllFromServer();
   }, [loadAllFromServer]);
+
+  const lostDaysTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const incidentsRef = useRef<Incident[]>(incidents);
+  incidentsRef.current = incidents;
+
+  // به‌روزرسانی آنی تعداد روزهای از دست رفته کاری و همگام‌سازی خودکار با سرور
+  const handleUpdateLostWorkdays = useCallback((incidentId: string, days: number) => {
+    const cleanDays = Math.max(0, Math.min(365, Math.floor(Number(days) || 0)));
+    const currentTarget = incidentsRef.current.find((inc) => inc.id === incidentId);
+    if (!currentTarget) return;
+
+    const updatedTarget: Incident = {
+      ...currentTarget,
+      hseSection: {
+        ...currentTarget.hseSection,
+        lostWorkdays: cleanDays,
+      },
+      updatedAt: new Date().toISOString(),
+    };
+
+    setIncidents((prev) =>
+      prev.map((inc) => (inc.id === incidentId ? updatedTarget : inc))
+    );
+
+    setSelectedIncidentForForm((prev) => {
+      if (!prev || prev.id !== incidentId) return prev;
+      return {
+        ...prev,
+        hseSection: {
+          ...prev.hseSection,
+          lostWorkdays: cleanDays,
+        },
+        updatedAt: updatedTarget.updatedAt,
+      };
+    });
+
+    if (lostDaysTimersRef.current[incidentId]) {
+      clearTimeout(lostDaysTimersRef.current[incidentId]);
+    }
+
+    lostDaysTimersRef.current[incidentId] = setTimeout(async () => {
+      try {
+        await updateIncidentApi(incidentId, updatedTarget);
+        showToast(`روزهای از دست رفته پرونده ${incidentId} (${cleanDays} روز) ذخیره و شاخص‌ها به‌روز شد.`, 'success');
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'خطا در ذخیره روزهای از دست رفته در سرور';
+        showToast(msg, 'danger');
+      }
+    }, 400);
+  }, [showToast]);
 
   // افزودن یا ویرایش حادثه از طریق API سرور
   const handleSaveIncident = async (incident: Incident) => {
@@ -272,6 +322,37 @@ export default function App() {
       showToast('پایگاه داده حوادث با موفقیت به داده‌های اولیه بازنشانی شد.', 'success');
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'خطا در بازنشانی اطلاعات';
+      showToast(msg, 'danger');
+    }
+  };
+
+  const handleSaveUser = async (user: UserProfile) => {
+    try {
+      const saved = await saveUserApi(user);
+      setUsers(prev => {
+        const exists = prev.some(u => u.id === saved.id);
+        if (exists) {
+          return prev.map(u => u.id === saved.id ? saved : u);
+        }
+        return [...prev, saved];
+      });
+      if (currentUser.id === saved.id) {
+        setCurrentUser(saved);
+      }
+      showToast(`مشخصات پرسنل / کاربر ${saved.name} با موفقیت ذخیره شد.`, 'success');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'خطا در ذخیره کاربر';
+      showToast(msg, 'danger');
+    }
+  };
+
+  const handleDeleteUser = async (id: string) => {
+    try {
+      await deleteUserApi(id);
+      setUsers(prev => prev.filter(u => u.id !== id));
+      showToast('کاربر مورد نظر با موفقیت حذف شد.', 'info');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'خطا در حذف کاربر';
       showToast(msg, 'danger');
     }
   };
@@ -512,16 +593,6 @@ export default function App() {
 
             <div className="hidden sm:flex items-center gap-2 py-2">
               <button
-                onClick={() => setIsTauriModalOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-lg text-xs font-bold transition cursor-pointer"
-                title="سیستم کامپایل خودکار ویندوز (Tauri 2) و افزایش هوشمند ورژن"
-              >
-                <Monitor className="w-3.5 h-3.5 text-indigo-600" />
-                <span>نسخه ویندوز (Tauri 2)</span>
-                <span className="text-[10px] font-mono bg-indigo-200/60 px-1.5 py-0.2 rounded text-indigo-900 font-semibold">v1.2.3</span>
-              </button>
-
-              <button
                 onClick={() => setIsSettingsOpen(true)}
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer"
                 title="تنظیمات نفر-ساعت و ضرایب"
@@ -573,6 +644,7 @@ export default function App() {
                   setSelectedIncidentForForm(inc);
                   setCurrentTab('form_preview');
                 }}
+                onUpdateLostWorkdays={handleUpdateLostWorkdays}
               />
             )}
 
@@ -657,6 +729,7 @@ export default function App() {
                   onBulkDeleteIncidents={(ids) => {
                     void handleBulkDeleteIncidents(ids);
                   }}
+                  onUpdateLostWorkdays={handleUpdateLostWorkdays}
                 />
               </div>
             )}
@@ -700,6 +773,7 @@ export default function App() {
                     onUpdateIncident={(inc) => {
                       void handleSaveIncident(inc);
                     }}
+                    onUpdateLostWorkdays={handleUpdateLostWorkdays}
                   />
                 ) : (
                   <div className="p-12 text-center bg-white rounded-xl border border-slate-200 text-slate-400">
@@ -723,6 +797,7 @@ export default function App() {
               onUpdateIncident={(inc) => {
                 void handleSaveIncident(inc);
               }}
+              onUpdateLostWorkdays={handleUpdateLostWorkdays}
               isPrintModal={true}
             />
           </div>
@@ -766,7 +841,9 @@ export default function App() {
           setCurrentUser(user);
           showToast(`کاربر جاری به «${user.name}» (${user.department || 'HSE'}) تغییر یافت.`, 'info');
         }}
-        onUpdateUsers={setUsers}
+        onSaveUser={handleSaveUser}
+        onDeleteUser={handleDeleteUser}
+        departments={settings.departments}
       />
 
       {/* مدال تنظیمات کارخانه و نفر-ساعت */}
@@ -774,6 +851,7 @@ export default function App() {
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
         settings={settings}
+        currentUser={currentUser}
         onSaveSettings={async (newSettings) => {
           try {
             const saved = await saveSettingsApi(newSettings);
@@ -784,13 +862,6 @@ export default function App() {
             showToast(msg, 'danger');
           }
         }}
-      />
-
-      {/* مدال راهنمای ساخت نسخه ویندوز و افزایش خودکار ورژن با Tauri 2 */}
-      <TauriBuildInfoModal
-        isOpen={isTauriModalOpen}
-        onClose={() => setIsTauriModalOpen(false)}
-        currentVersion="1.2.3"
       />
     </div>
   );

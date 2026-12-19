@@ -2,6 +2,7 @@ import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import type { UserProfile } from './src/types/index.ts';
 import {
   bulkDeleteIncidents,
   createIncident,
@@ -20,6 +21,8 @@ import {
   resetDatabaseToInitial,
   saveSettings,
   updateIncident,
+  upsertUser,
+  deleteUser,
 } from './server/db.ts';
 
 function normalizeMountPath(raw?: string): string {
@@ -271,6 +274,39 @@ async function startServer(): Promise<void> {
     } catch (error) {
       console.error('Get users failed:', error);
       res.status(500).json({ error: 'خطا در دریافت لیست کاربران' });
+    }
+  });
+
+  apiRouter.post('/users', (req: Request, res: Response) => {
+    try {
+      if (!req.body || typeof req.body !== 'object' || !req.body.id || !req.body.name) {
+        res.status(400).json({ error: 'اطلاعات کاربر نامعتبر است' });
+        return;
+      }
+      const saved = upsertUser(req.body as UserProfile);
+      res.json(saved);
+    } catch (error) {
+      console.error('Upsert user failed:', error);
+      res.status(500).json({ error: 'خطا در ذخیره اطلاعات کاربر' });
+    }
+  });
+
+  apiRouter.delete('/users/:id', (req: Request, res: Response) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      if (!id) {
+        res.status(400).json({ error: 'شناسه کاربر نامعتبر است' });
+        return;
+      }
+      const deleted = deleteUser(id);
+      if (!deleted) {
+        res.status(404).json({ error: 'کاربر مورد نظر یافت نشد' });
+        return;
+      }
+      res.json({ deleted: true, id });
+    } catch (error) {
+      console.error('Delete user failed:', error);
+      res.status(500).json({ error: 'خطا در حذف کاربر' });
     }
   });
 
