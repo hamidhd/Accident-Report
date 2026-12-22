@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { FactorySettings, Incident, ShiftType } from '../types';
+import { getTodayJalaliDate, getCurrentIranTime } from '../utils/hseMetrics';
 import { 
   AlertOctagon, 
   PhoneCall, 
@@ -69,8 +70,8 @@ export const EmergencyAlertModal: React.FC<Props> = ({
     if (soundEnabled) playSiren();
 
     const now = new Date();
-    const dateStr = '۱۴۰۳/۰۸/' + String(now.getDate()).padStart(2, '0');
-    const timeStr = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+    const dateStr = getTodayJalaliDate(now);
+    const timeStr = getCurrentIranTime(now);
 
     const emergencyTypeMap: Record<string, { type: any; desc: string }> = {
       trapped_machinery: { type: 'fracture', desc: 'گیر افتادن در تجهیزات مکانیکی و ماشین‌آلات' },
@@ -100,7 +101,7 @@ export const EmergencyAlertModal: React.FC<Props> = ({
         types: [selectedTypeInfo.type],
         otherExplanation: selectedTypeInfo.desc,
         bodyPart: 'نیاز به تریاژ در صحنه حادثه',
-        ppeUsed: 'در حال بررسی توسط افسر ایمنی',
+        ppeUsed: 'در حال بررسی توسط مهندس ایمنی و بهداشت',
         witnesses: 'تیم امداد و نجات شیفت',
         incidentDate: dateStr,
         incidentTime: timeStr,

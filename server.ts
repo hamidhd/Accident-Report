@@ -2,25 +2,29 @@ import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import type { UserProfile } from './src/types/index.ts';
+import type { PersonnelRecord, UserProfile } from './src/types/index.ts';
 import {
   bulkDeleteIncidents,
   createIncident,
   createNotification,
   deleteIncident,
+  deletePersonnel,
   exportIncidents,
   getAllIncidents,
+  getAllPersonnel,
   getIncidentById,
   getIncidentsCount,
   getNotifications,
   getSettings,
   getUsers,
+  importPersonnelBulk,
   initDatabase,
   markAllNotificationsAsRead,
   markNotificationAsRead,
   resetDatabaseToInitial,
   saveSettings,
   updateIncident,
+  upsertPersonnel,
   upsertUser,
   deleteUser,
 } from './server/db.ts';
@@ -307,6 +311,81 @@ async function startServer(): Promise<void> {
     } catch (error) {
       console.error('Delete user failed:', error);
       res.status(500).json({ error: 'خطا در حذف کاربر' });
+    }
+  });
+
+  // Personnel Directory & Excel Import routes
+  apiRouter.get('/personnel', (_req: Request, res: Response) => {
+    try {
+      res.json(getAllPersonnel());
+    } catch (error) {
+      console.error('Get personnel failed:', error);
+      res.status(500).json({ error: 'خطا در دریافت لیست پرسنل' });
+    }
+  });
+
+  apiRouter.post('/personnel/import', (req: Request, res: Response) => {
+    try {
+      const records = Array.isArray(req.body?.records)
+        ? (req.body.records as PersonnelRecord[])
+        : [];
+      if (records.length === 0) {
+        res.status(400).json({ error: 'هیچ ردیف معتبری برای بارگذاری ارسال نشده است' });
+        return;
+      }
+      const mode = req.body?.mode === 'replace' ? 'replace' : 'merge';
+      const syncDepartments = req.body?.syncDepartments !== false;
+      const syncTotalWorkers = req.body?.syncTotalWorkers !== false;
+
+      const result = importPersonnelBulk(records, mode, syncDepartments, syncTotalWorkers);
+      res.json({
+        ...result,
+        personnel: getAllPersonnel(),
+      });
+    } catch (error) {
+      console.error('Import personnel failed:', error);
+      res.status(500).json({ error: 'خطا در بارگذاری گروهی لیست پرسنل' });
+    }
+  });
+
+  apiRouter.post('/personnel', (req: Request, res: Response) => {
+    try {
+      const body = req.body as Partial<PersonnelRecord>;
+      if (!body || !String(body.personnelCode || '').trim() || !String(body.fullName || '').trim()) {
+        res.status(400).json({ error: 'کد پرسنلی و نام و نام خانوادگی الزامی است' });
+        return;
+      }
+      const saved = upsertPersonnel({
+        personnelCode: String(body.personnelCode).trim(),
+        fullName: String(body.fullName).trim(),
+        nationalId: body.nationalId ? String(body.nationalId).trim() : '',
+        phone: body.phone ? String(body.phone).trim() : '',
+        department: body.department ? String(body.department).trim() : 'سایر',
+        startDate: body.startDate ? String(body.startDate).trim() : '',
+      });
+      res.json(saved);
+    } catch (error) {
+      console.error('Save personnel failed:', error);
+      res.status(500).json({ error: 'خطا در ذخیره اطلاعات پرسنل' });
+    }
+  });
+
+  apiRouter.delete('/personnel/:code', (req: Request, res: Response) => {
+    try {
+      const code = String(req.params.code || '').trim();
+      if (!code) {
+        res.status(400).json({ error: 'کد پرسنلی نامعتبر است' });
+        return;
+      }
+      const deleted = deletePersonnel(code);
+      if (!deleted) {
+        res.status(404).json({ error: 'پرسنل مورد نظر یافت نشد' });
+        return;
+      }
+      res.json({ deleted: true, personnelCode: code });
+    } catch (error) {
+      console.error('Delete personnel failed:', error);
+      res.status(500).json({ error: 'خطا در حذف پرسنل' });
     }
   });
 

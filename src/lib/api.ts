@@ -1,4 +1,4 @@
-import type { FactorySettings, Incident, NotificationItem, UserProfile } from '../types';
+import type { FactorySettings, Incident, NotificationItem, PersonnelRecord, UserProfile } from '../types';
 
 export function getBaseUrl(): string {
   const raw = import.meta.env.BASE_URL || '/';
@@ -135,6 +135,42 @@ export async function deleteUserApi(id: string): Promise<{ deleted: boolean; id:
   return apiRequest<{ deleted: boolean; id: string }>(`api/users/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   });
+}
+
+export async function fetchPersonnelApi(): Promise<PersonnelRecord[]> {
+  return apiRequest<PersonnelRecord[]>('api/personnel');
+}
+
+export async function importPersonnelBulkApi(payload: {
+  records: PersonnelRecord[];
+  mode: 'merge' | 'replace';
+  syncDepartments: boolean;
+  syncTotalWorkers: boolean;
+}): Promise<{
+  imported: number;
+  total: number;
+  addedDepartments: string[];
+  settings: FactorySettings;
+  personnel: PersonnelRecord[];
+}> {
+  return apiRequest('api/personnel/import', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function savePersonnelApi(record: PersonnelRecord): Promise<PersonnelRecord> {
+  return apiRequest<PersonnelRecord>('api/personnel', {
+    method: 'POST',
+    body: JSON.stringify(record),
+  });
+}
+
+export async function deletePersonnelApi(code: string): Promise<{ deleted: boolean; personnelCode: string }> {
+  return apiRequest<{ deleted: boolean; personnelCode: string }>(
+    `api/personnel/${encodeURIComponent(code)}`,
+    { method: 'DELETE' }
+  );
 }
 
 export async function fetchNotificationsApi(): Promise<NotificationItem[]> {

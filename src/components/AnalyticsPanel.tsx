@@ -1,24 +1,22 @@
 import React, { useState } from 'react';
 import { Incident, FactorySettings, HseMetrics, ShiftType } from '../types';
-import { calculateHseMetrics, SHIFT_LABELS, INCIDENT_TYPE_LABELS, SEVERITY_LABELS } from '../utils/hseMetrics';
+import { calculateHseMetrics, SHIFT_LABELS, INCIDENT_TYPE_LABELS, SEVERITY_LABELS, getTodayJalaliDate } from '../utils/hseMetrics';
 import { exportIncidentsToExcel } from '../utils/excelExport';
 import { 
   BarChart3, 
   TrendingUp, 
-  ShieldAlert, 
   Clock, 
-  Users, 
   Calendar, 
   Download, 
-  AlertTriangle,
-  HeartPulse,
   Award,
   HelpCircle,
   Building2,
   Activity,
   Layers,
   Edit3,
-  ChevronUp
+  ChevronUp,
+  Save,
+  RotateCcw
 } from 'lucide-react';
 
 interface Props {
@@ -26,13 +24,70 @@ interface Props {
   settings: FactorySettings;
   onSelectIncident?: (incident: Incident) => void;
   onUpdateLostWorkdays?: (incidentId: string, days: number) => void;
+  onSaveSettings?: (settings: FactorySettings) => Promise<void> | void;
 }
 
-export const AnalyticsPanel: React.FC<Props> = ({ incidents, settings, onSelectIncident, onUpdateLostWorkdays }) => {
+export const AnalyticsPanel: React.FC<Props> = ({
+  incidents,
+  settings,
+  onSelectIncident,
+  onUpdateLostWorkdays,
+  onSaveSettings
+}) => {
   const [selectedShiftFilter, setSelectedShiftFilter] = useState<string>('all');
   const [selectedDeptFilter, setSelectedDeptFilter] = useState<string>('all');
   const [showFormulaGuide, setShowFormulaGuide] = useState<boolean>(false);
   const [showLostDaysEditor, setShowLostDaysEditor] = useState<boolean>(false);
+  const [showManHoursEditor, setShowManHoursEditor] = useState<boolean>(false);
+
+  const [manHoursMode, setManHoursMode] = useState<'manual' | 'auto'>(settings.manHoursMode || 'manual');
+  const [manualManHoursInput, setManualManHoursInput] = useState<string>(String(settings.totalManHours));
+  const [hoursPerWorkerInput, setHoursPerWorkerInput] = useState<string>(String(settings.hoursPerWorker || 220));
+  const [refDateInput, setRefDateInput] = useState<string>(settings.referenceDate || '');
+
+  const effectiveManHours = showManHoursEditor
+    ? manHoursMode === 'manual'
+      ? Math.max(1, Number(manualManHoursInput) || settings.totalManHours)
+      : Math.max(1, Math.round((settings.totalWorkers || 1) * (Number(hoursPerWorkerInput) || 220)))
+    : settings.totalManHours;
+
+  const effectiveSettings: FactorySettings = showManHoursEditor
+    ? {
+        ...settings,
+        totalManHours: effectiveManHours,
+        manHoursMode,
+        hoursPerWorker: Number(hoursPerWorkerInput) || 220,
+        referenceDate: refDateInput.trim() || undefined,
+      }
+    : settings;
+
+  const openManHoursEditor = () => {
+    if (!showManHoursEditor) {
+      setManHoursMode(settings.manHoursMode || 'manual');
+      setManualManHoursInput(String(settings.totalManHours));
+      setHoursPerWorkerInput(String(settings.hoursPerWorker || 220));
+      setRefDateInput(settings.referenceDate || '');
+    }
+    setShowManHoursEditor(!showManHoursEditor);
+  };
+
+  const handleSaveManHours = async () => {
+    if (!onSaveSettings) return;
+    const cleanHours = Math.max(1, Math.round(Number(hoursPerWorkerInput) || 220));
+    const finalManHours =
+      manHoursMode === 'manual'
+        ? Math.max(1, Math.round(Number(manualManHoursInput) || settings.totalManHours))
+        : Math.max(1, Math.round((settings.totalWorkers || 1) * cleanHours));
+
+    await onSaveSettings({
+      ...settings,
+      totalManHours: finalManHours,
+      manHoursMode,
+      hoursPerWorker: cleanHours,
+      referenceDate: refDateInput.trim() || undefined,
+    });
+    setShowManHoursEditor(false);
+  };
 
   // فیلتر داده‌ها
   const filteredIncidents = incidents.filter(inc => {
@@ -41,10 +96,11 @@ export const AnalyticsPanel: React.FC<Props> = ({ incidents, settings, onSelectI
     return true;
   });
 
-  const metrics: HseMetrics = calculateHseMetrics(filteredIncidents, settings);
+  const metrics: HseMetrics = calculateHseMetrics(filteredIncidents, effectiveSettings);
+  const activeRefDateLabel = effectiveSettings.referenceDate?.trim() || `${getTodayJalaliDate()} (به وقت تهران)`;
 
   const handleExport = () => {
-    exportIncidentsToExcel(filteredIncidents, settings, metrics, 'HSE_Analytics_DanialSteel');
+    exportIncidentsToExcel(filteredIncidents, effectiveSettings, metrics, 'HSE_Analytics_DanialSteel');
   };
 
   // رنگ‌بندی کارت FSI
@@ -95,11 +151,29 @@ export const AnalyticsPanel: React.FC<Props> = ({ incidents, settings, onSelectI
             </h2>
           </div>
           <p className="text-xs md:text-sm text-slate-500 mt-1">
-            محاسبه خودکار ضرایب استاندارد بین‌المللی FSI، AFR و ASR بر اساس {settings.totalManHours.toLocaleString('fa-IR')} نفر-ساعت کارکرد
+            محاسبه خودکار ضرایب FSI، AFR و ASR بر اساس{' '}
+            <strong className="text-slate-800">{effectiveManHours.toLocaleString('fa-IR')}</strong>{' '}
+            نفر-ساعت کارکرد ({effectiveSettings.manHoursMode === 'auto' ? 'محاسبه تقریبی' : 'مقدار دستی'})
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* دکمه ورود دستی نفر-ساعت و تاریخ مرجع */}
+          {onSaveSettings && (
+            <button
+              type="button"
+              onClick={openManHoursEditor}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs md:text-sm font-bold border transition cursor-pointer ${
+                showManHoursEditor
+                  ? 'bg-cyan-700 text-white border-cyan-800 shadow-xs'
+                  : 'bg-cyan-50 hover:bg-cyan-100 text-cyan-900 border-cyan-300'
+              }`}
+            >
+              <Clock className="w-4 h-4" />
+              <span>نفر-ساعت ({effectiveManHours.toLocaleString('fa-IR')})</span>
+            </button>
+          )}
+
           {/* دکمه ورود و ویرایش سریع روزهای از دست رفته */}
           {onUpdateLostWorkdays && (
             <button
@@ -158,6 +232,135 @@ export const AnalyticsPanel: React.FC<Props> = ({ incidents, settings, onSelectI
           </button>
         </div>
       </div>
+
+      {/* پنل بازشونده ورود دستی نفر-ساعت و تنظیم تاریخ مرجع روزهای ایمن */}
+      {showManHoursEditor && onSaveSettings && (
+        <div className="bg-cyan-50/80 border border-cyan-300 rounded-xl p-4 md:p-5 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-cyan-200 pb-3">
+            <div>
+              <h3 className="font-bold text-cyan-950 text-sm md:text-base flex items-center gap-2">
+                <Clock className="w-4 h-4 text-cyan-700" />
+                <span>ورود دستی نفر-ساعت کارکرد و تاریخ مرجع محاسبه</span>
+              </h3>
+              <p className="text-xs text-cyan-800 mt-0.5">
+                با تغییر مقدار نفر-ساعت، شاخص‌های <strong>AFR</strong>، <strong>ASR</strong> و <strong>FSI</strong> در لحظه پیش‌نمایش داده می‌شوند و با ذخیره در پایگاه داده ثبت می‌گردند.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowManHoursEditor(false)}
+              className="flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-cyan-100 text-cyan-900 border border-cyan-300 rounded-lg text-xs font-bold cursor-pointer self-start"
+            >
+              <ChevronUp className="w-4 h-4" />
+              <span>بستن</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <div className="bg-white p-3.5 rounded-xl border border-cyan-200 space-y-2.5 md:col-span-2">
+              <div className="flex flex-wrap gap-3">
+                <label className="flex items-center gap-1.5 font-bold text-slate-800 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="mhMode"
+                    checked={manHoursMode === 'manual'}
+                    onChange={() => setManHoursMode('manual')}
+                  />
+                  <span>ورود دستی نفر-ساعت دقیق (توصیه‌شده)</span>
+                </label>
+                <label className="flex items-center gap-1.5 font-bold text-slate-800 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="mhMode"
+                    checked={manHoursMode === 'auto'}
+                    onChange={() => setManHoursMode('auto')}
+                  />
+                  <span>محاسبه خودکار (تعداد پرسنل × ساعت دوره)</span>
+                </label>
+              </div>
+
+              {manHoursMode === 'manual' ? (
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                  <label className="text-slate-700 font-semibold shrink-0">نفر-ساعت کل دوره:</label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="100"
+                    value={manualManHoursInput}
+                    onChange={(e) => setManualManHoursInput(e.target.value)}
+                    placeholder="مثلا: 645000"
+                    className="flex-1 px-3 py-2 border border-cyan-400 rounded-lg font-mono font-bold text-sm text-cyan-950 bg-white"
+                  />
+                  <span className="text-slate-500 text-[11px] shrink-0">نفر-ساعت</span>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2.5 py-2 bg-slate-100 rounded-lg font-bold text-slate-700 font-mono">
+                    {settings.totalWorkers} نفر
+                  </span>
+                  <span className="font-bold text-slate-500">×</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="5000"
+                    value={hoursPerWorkerInput}
+                    onChange={(e) => setHoursPerWorkerInput(e.target.value)}
+                    className="w-28 px-3 py-2 border border-cyan-400 rounded-lg font-mono font-bold text-sm text-cyan-950 bg-white text-center"
+                  />
+                  <span className="text-slate-600">ساعت =</span>
+                  <span className="px-3 py-2 bg-cyan-100 text-cyan-950 rounded-lg font-mono font-black text-sm">
+                    {effectiveManHours.toLocaleString('fa-IR')} نفر-ساعت
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white p-3.5 rounded-xl border border-cyan-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="font-bold text-slate-800">تاریخ مرجع امروز (اختیاری)</label>
+                {refDateInput && (
+                  <button
+                    type="button"
+                    onClick={() => setRefDateInput('')}
+                    className="text-[10px] text-cyan-700 hover:text-cyan-950 font-bold flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>خودکار تهران</span>
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                value={refDateInput}
+                onChange={(e) => setRefDateInput(e.target.value)}
+                placeholder={getTodayJalaliDate()}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono text-xs text-slate-900 bg-white"
+              />
+              <p className="text-[10px] text-slate-500 leading-relaxed">
+                در صورت خالی بودن، محاسبه روزهای ایمن بر اساس تاریخ رسمی ایران (<strong>{getTodayJalaliDate()}</strong>) انجام می‌شود.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowManHoursEditor(false)}
+              className="px-4 py-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              انصراف
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSaveManHours()}
+              className="flex items-center gap-1.5 px-5 py-2 bg-cyan-700 hover:bg-cyan-800 text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              <span>ذخیره نفر-ساعت و تاریخ مرجع</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* مودال یا بخش بازشونده راهنمای فرمول‌های استاندارد HSE */}
       {showFormulaGuide && (
@@ -246,8 +449,16 @@ export const AnalyticsPanel: React.FC<Props> = ({ incidents, settings, onSelectI
             <span className="text-xs text-slate-400">به ازای ۱M ساعت</span>
           </div>
           <div className="mt-3 text-[11px] text-slate-500 flex items-center justify-between pt-2 border-t border-slate-100">
-            <span>تعداد کل حوادث:</span>
-            <span className="font-bold text-slate-700">{metrics.totalIncidents} مورد</span>
+            <span>حوادث: <strong className="text-slate-700">{metrics.totalIncidents} مورد</strong></span>
+            {onSaveSettings && (
+              <button
+                type="button"
+                onClick={openManHoursEditor}
+                className="text-blue-700 hover:text-blue-900 font-bold underline cursor-pointer"
+              >
+                ویرایش نفر-ساعت
+              </button>
+            )}
           </div>
         </div>
 
@@ -279,21 +490,51 @@ export const AnalyticsPanel: React.FC<Props> = ({ incidents, settings, onSelectI
           </div>
         </div>
 
-        {/* روزهای بدون حادثه با غیبت کاری (Safe Days) */}
-        <div className="bg-gradient-to-br from-cyan-900 to-slate-900 text-white p-5 rounded-xl shadow-xs">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-cyan-200">روزهای ایمن متوالی (بدون LTI)</span>
-            <div className="p-1.5 bg-white/10 text-cyan-300 rounded-md">
-              <Award className="w-4 h-4" />
+        {/* روزهای بدون حادثه (LTI و کل حوادث) */}
+        <div className="bg-gradient-to-br from-cyan-900 to-slate-900 text-white p-5 rounded-xl shadow-xs flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-bold text-cyan-200">روزهای ایمن متوالی (بدون LTI)</span>
+              <div className="p-1.5 bg-white/10 text-cyan-300 rounded-md">
+                <Award className="w-4 h-4" />
+              </div>
             </div>
+            <div className="flex items-baseline gap-2">
+              {metrics.hasLtiIncident ? (
+                <>
+                  <span className="text-3xl font-black text-cyan-400">{metrics.safeDaysWithoutLTI}</span>
+                  <span className="text-xs text-cyan-200 font-medium">روز از آخرین LTI</span>
+                </>
+              ) : (
+                <>
+                  <span className="text-2xl font-black text-emerald-300">بدون LTI</span>
+                  <span className="text-[11px] text-cyan-200/80 font-medium">غیبت کاری ثبت نشده</span>
+                </>
+              )}
+            </div>
+            {metrics.lastLtiDateLabel && (
+              <div className="text-[10px] text-cyan-200/80 mt-1">
+                آخرین حادثه LTI: <span className="font-mono text-white">{metrics.lastLtiDateLabel}</span>
+              </div>
+            )}
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-black text-cyan-400">{metrics.safeDaysWithoutLTI}</span>
-            <span className="text-xs text-cyan-200 font-medium">روز کار متوالی</span>
-          </div>
-          <div className="mt-3 text-[11px] text-cyan-100 flex items-center justify-between pt-2 border-t border-cyan-800/60">
-            <span>نرخ بروز حادثه (IR):</span>
-            <span className="font-bold text-white">{metrics.incidentRate} (OSHA)</span>
+          <div className="mt-3 text-[11px] text-cyan-100 flex flex-col gap-1 pt-2 border-t border-cyan-800/60">
+            <div className="flex items-center justify-between">
+              <span>بدون هرگونه حادثه:</span>
+              <span className="font-bold text-white">
+                {metrics.safeDaysWithoutIncident === null || metrics.safeDaysWithoutIncident === undefined
+                  ? 'حادثه‌ای ثبت نشده'
+                  : `${metrics.safeDaysWithoutIncident} روز`}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[10px] text-cyan-200/90">
+              <span>مبنای تاریخ امروز:</span>
+              <span className="font-mono font-bold text-white">{activeRefDateLabel}</span>
+            </div>
+            <div className="flex items-center justify-between text-[10px] text-cyan-200/90">
+              <span>نرخ بروز حادثه (IR):</span>
+              <span className="font-bold text-white">{metrics.incidentRate} (OSHA)</span>
+            </div>
           </div>
         </div>
       </div>
@@ -410,7 +651,7 @@ export const AnalyticsPanel: React.FC<Props> = ({ incidents, settings, onSelectI
 
       {/* نمودارهای تحلیلی ۳ شیفت، نوع حادثه و توزیع واحدها */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* ستون ۱: تحلیل مقایسه‌ای سه شیفت کاری افسران ایمنی */}
+        {/* ستون ۱: تحلیل مقایسه‌ای سه شیفت کاری مهندسان ایمنی و بهداشت */}
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-4 pb-2 border-b border-slate-100">
@@ -419,7 +660,7 @@ export const AnalyticsPanel: React.FC<Props> = ({ incidents, settings, onSelectI
                 <h3 className="font-bold text-slate-800 text-sm md:text-base">توزیع حوادث در سه شیفت کاری</h3>
               </div>
               <span className="text-xs font-semibold px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded-full">
-                افسران ایمنی
+                مهندسان ایمنی و بهداشت
               </span>
             </div>
 
@@ -438,7 +679,7 @@ export const AnalyticsPanel: React.FC<Props> = ({ incidents, settings, onSelectI
                     </div>
 
                     <div className="flex items-center justify-between text-[11px] text-slate-500 mb-2">
-                      <span>افسر مسئول: <strong className="text-slate-700">{shiftOfficer}</strong></span>
+                      <span>مهندس مسئول: <strong className="text-slate-700">{shiftOfficer}</strong></span>
                       <span className="font-bold text-slate-800">{count} حادثه ({percent}٪)</span>
                     </div>
 

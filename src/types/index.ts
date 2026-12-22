@@ -55,7 +55,7 @@ export interface Incident {
   id: string;                        // شناسه یکتا مثلا INC-1403-104
   formCode: string;                  // F-HS-07-00
   shift: ShiftType;                  // سه شیفت کارخانه
-  shiftOfficerName: string;          // افسر ایمنی ثبت‌کننده
+  shiftOfficerName: string;          // مهندس ایمنی و بهداشت ثبت‌کننده
   shiftOfficerId: string;
   severity: SeverityLevel;
   isEmergency: boolean;              // آیا وضعیت بحرانی سریع ثبت شده
@@ -92,8 +92,20 @@ export interface UserProfile {
   role: RoleType;
   department?: string;
   shift?: ShiftType;
+  isRotatingShift?: boolean;
+  personnelCode?: string;
   phone: string;
   avatar?: string;
+}
+
+export interface PersonnelRecord {
+  personnelCode: string;
+  fullName: string;
+  nationalId?: string;
+  phone?: string;
+  department: string;
+  startDate?: string;
+  updatedAt?: string;
 }
 
 export interface FactorySettings {
@@ -102,12 +114,17 @@ export interface FactorySettings {
   formCode: string;
   totalWorkers: number;
   totalManHours: number;             // نفر-ساعت کارکرد دوره جهت فرمول AFR و ASR
+  manHoursMode?: 'manual' | 'auto';  // ورود دستی نفر-ساعت یا محاسبه تقریبی
+  hoursPerWorker?: number;           // میانگین ساعت کارکرد هر نفر در دوره (در حالت محاسبه خودکار)
+  referenceDate?: string;            // تاریخ مرجع اختیاری (شمسی) جهت محاسبه روزهای بدون حادثه
   formulaBasis: 1000000 | 200000;    // مبنای ضرب محاسبات OSHA / ISO
   departments: string[];
   shifts: {
     morning: { label: string; hours: string; officer: string };
     evening: { label: string; hours: string; officer: string };
     night: { label: string; hours: string; officer: string };
+    rotatingMode?: boolean;
+    rotatingOfficers?: string[];
   };
 }
 
@@ -133,6 +150,10 @@ export interface HseMetrics {
   fsi: number;                       // Frequency Severity Index
   incidentRate: number;              // نرخ بروز حوادث
   safeDaysWithoutLTI: number;        // روزهای بدون حادثه تلف کننده زمان
+  hasLtiIncident?: boolean;          // آیا حداقل یک حادثه دارای غیبت کاری ثبت شده است
+  lastLtiDateLabel?: string;         // تاریخ آخرین حادثه LTI
+  safeDaysWithoutIncident?: number | null; // روزهای بدون هرگونه حادثه (حتی بدون غیبت)
+  lastIncidentDateLabel?: string;    // تاریخ آخرین حادثه ثبت شده
   fsiStatus: 'ideal' | 'good' | 'moderate' | 'critical';
   byShift: Record<ShiftType, number>;
   byDepartment: Record<string, number>;

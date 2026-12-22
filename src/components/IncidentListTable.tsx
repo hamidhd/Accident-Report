@@ -251,7 +251,7 @@ export const IncidentListTable: React.FC<Props> = ({
                       <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold border ${shiftInfo.badgeColor}`}>
                         {shiftInfo.title}
                       </span>
-                      <div className="text-[10px] text-slate-500 mt-1">افسر: {inc.shiftOfficerName}</div>
+                      <div className="text-[10px] text-slate-500 mt-1">مهندس: {inc.shiftOfficerName}</div>
                     </td>
 
                     {/* نوع و شدت */}

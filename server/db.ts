@@ -6,15 +6,19 @@ import type {
   Incident,
   IncidentCategory,
   NotificationItem,
+  PersonnelRecord,
   SeverityLevel,
   ShiftType,
   UserProfile,
 } from '../src/types/index.ts';
 import { INITIAL_INCIDENTS } from '../src/data/initialIncidents.ts';
+import { INITIAL_PERSONNEL } from '../src/data/initialPersonnel.ts';
 import {
+  COMPANY_DEPARTMENTS_FROM_PDF,
   INITIAL_NOTIFICATIONS,
   INITIAL_SETTINGS,
   INITIAL_USERS,
+  ROTATING_SAFETY_OFFICERS,
 } from '../src/data/initialData.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -221,7 +225,7 @@ function normalizeIncidentInput(
     raw.shiftOfficerName ??
     (typeof raw.reportedBy === 'string' ? raw.reportedBy : undefined) ??
     existing?.shiftOfficerName ??
-    'افسر ایمنی شیفت';
+    'مهندس ایمنی و بهداشت شیفت';
 
   const zone =
     (typeof raw.zone === 'string' ? raw.zone : undefined) ??
@@ -457,6 +461,16 @@ export function initDatabase(): void {
       targetUnit TEXT NOT NULL DEFAULT '',
       createdAt TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS personnel (
+      personnelCode TEXT PRIMARY KEY,
+      fullName TEXT NOT NULL,
+      nationalId TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      department TEXT NOT NULL,
+      startDate TEXT NOT NULL DEFAULT '',
+      updatedAt TEXT NOT NULL
+    );
   `);
 
   const countRow = db.prepare('SELECT COUNT(*) AS count FROM incidents').get() as {
@@ -476,12 +490,64 @@ export function initDatabase(): void {
   }
 
   const settingsRow = db
-    .prepare('SELECT key FROM app_settings WHERE key = ?')
-    .get('factory_settings');
+    .prepare('SELECT value FROM app_settings WHERE key = ?')
+    .get('factory_settings') as { value: string } | undefined;
   if (!settingsRow) {
     db.prepare(
       'INSERT INTO app_settings (key, value, updatedAt) VALUES (?, ?, ?)'
     ).run('factory_settings', JSON.stringify(INITIAL_SETTINGS), new Date().toISOString());
+  } else {
+    try {
+      const existingSettings = JSON.parse(settingsRow.value) as FactorySettings;
+      const existingDepts = Array.isArray(existingSettings.departments)
+        ? existingSettings.departments
+        : [];
+      const mergedDepts = Array.from(new Set([...COMPANY_DEPARTMENTS_FROM_PDF, ...existingDepts]));
+      const needsDeptSync = mergedDepts.length !== existingDepts.length;
+      const needsRotatingSync = existingSettings.shifts?.rotatingMode === undefined;
+
+      if (needsDeptSync || needsRotatingSync) {
+        const updatedSettings: FactorySettings = {
+          ...existingSettings,
+          departments: mergedDepts,
+          shifts: {
+            ...existingSettings.shifts,
+            rotatingMode: existingSettings.shifts?.rotatingMode ?? true,
+            rotatingOfficers:
+              Array.isArray(existingSettings.shifts?.rotatingOfficers) &&
+              existingSettings.shifts.rotatingOfficers.length > 0
+                ? existingSettings.shifts.rotatingOfficers
+                : ROTATING_SAFETY_OFFICERS,
+            morning: {
+              ...existingSettings.shifts.morning,
+              officer:
+                existingSettings.shifts.morning.officer === 'مهندس رضایی'
+                  ? 'سعید شفیعی'
+                  : existingSettings.shifts.morning.officer,
+            },
+            evening: {
+              ...existingSettings.shifts.evening,
+              officer:
+                existingSettings.shifts.evening.officer === 'مهندس کریمی'
+                  ? 'مهدی احمدی'
+                  : existingSettings.shifts.evening.officer,
+            },
+            night: {
+              ...existingSettings.shifts.night,
+              officer:
+                existingSettings.shifts.night.officer === 'مهندس عباسی'
+                  ? 'محمد مونسان'
+                  : existingSettings.shifts.night.officer,
+            },
+          },
+        };
+        db.prepare(
+          'UPDATE app_settings SET value = ?, updatedAt = ? WHERE key = ?'
+        ).run(JSON.stringify(updatedSettings), new Date().toISOString(), 'factory_settings');
+      }
+    } catch {
+      // Ignore malformed settings JSON
+    }
   }
 
   const usersCount = db.prepare('SELECT COUNT(*) AS count FROM app_users').get() as {
@@ -491,6 +557,82 @@ export function initDatabase(): void {
     const insertUser = db.prepare('INSERT INTO app_users (id, payload) VALUES (?, ?)');
     for (const user of INITIAL_USERS) {
       insertUser.run(user.id, JSON.stringify(user));
+    }
+  } else {
+    // Migrate old placeholder safety officer accounts to the 3 real rotating officers from PDF
+    const oldOfficerIds = ['user-officer-morning', 'user-officer-evening', 'user-officer-night'];
+    const existingOld = db
+      .prepare(`SELECT id FROM app_users WHERE id IN (?, ?, ?)`)
+      .all(...oldOfficerIds) as Array<{ id: string }>;
+    if (existingOld.length > 0) {
+      const delStmt = db.prepare('DELETE FROM app_users WHERE id = ?');
+      const upsertStmt = db.prepare(
+        'INSERT INTO app_users (id, payload) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload'
+      );
+      for (const old of existingOld) {
+        delStmt.run(old.id);
+      }
+      for (const realUser of INITIAL_USERS.filter((u) => u.role === 'safety_officer' || u.id === 'user-hse-head')) {
+        upsertStmt.run(realUser.id, JSON.stringify(realUser));
+      }
+    }
+  }
+
+  const personnelCount = db.prepare('SELECT COUNT(*) AS count FROM personnel').get() as {
+    count: number;
+  };
+  // در صورتی که جدول خالی باشد یا فقط ۴ رکورد اولیه ایمنی و بهداشت ثبت شده باشد، کل لیست رسمی پرسنل کارخانه درج می‌شود
+  if (personnelCount.count <= 4) {
+    const nowIso = new Date().toISOString();
+    const insertPerson = db.prepare(`
+      INSERT INTO personnel (
+        personnelCode, fullName, nationalId, phone, department, startDate, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(personnelCode) DO UPDATE SET
+        fullName = excluded.fullName,
+        nationalId = excluded.nationalId,
+        phone = excluded.phone,
+        department = excluded.department,
+        startDate = CASE WHEN excluded.startDate != '' THEN excluded.startDate ELSE personnel.startDate END,
+        updatedAt = excluded.updatedAt
+    `);
+    db.exec('BEGIN');
+    try {
+      for (const p of INITIAL_PERSONNEL) {
+        insertPerson.run(
+          p.personnelCode,
+          p.fullName,
+          p.nationalId || '',
+          p.phone || '',
+          p.department,
+          p.startDate || '',
+          nowIso
+        );
+      }
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+
+    // همگام‌سازی تعداد کل پرسنل در تنظیمات اگر روی مقدار قدیمی بود
+    const currentSettingsRow = db
+      .prepare('SELECT value FROM app_settings WHERE key = ?')
+      .get('factory_settings') as { value: string } | undefined;
+    if (currentSettingsRow) {
+      try {
+        const parsedSettings = JSON.parse(currentSettingsRow.value) as FactorySettings;
+        if (!parsedSettings.totalWorkers || parsedSettings.totalWorkers <= 263 || parsedSettings.totalWorkers === 300) {
+          parsedSettings.totalWorkers = INITIAL_PERSONNEL.length;
+          db.prepare('UPDATE app_settings SET value = ?, updatedAt = ? WHERE key = ?').run(
+            JSON.stringify(parsedSettings),
+            nowIso,
+            'factory_settings'
+          );
+        }
+      } catch {
+        // Ignore malformed settings JSON
+      }
     }
   }
 
@@ -767,3 +909,163 @@ export function markAllNotificationsAsRead(): void {
   const db = getDb();
   db.prepare('UPDATE app_notifications SET isRead = 1').run();
 }
+
+// --- Personnel Directory & Excel Bulk Import helpers ---
+
+export function getAllPersonnel(): PersonnelRecord[] {
+  const db = getDb();
+  const rows = db
+    .prepare('SELECT personnelCode, fullName, nationalId, phone, department, startDate, updatedAt FROM personnel ORDER BY CAST(personnelCode AS INTEGER) ASC, personnelCode ASC')
+    .all() as unknown as PersonnelRecord[];
+  return rows;
+}
+
+export function getPersonnelCount(): number {
+  const db = getDb();
+  const row = db.prepare('SELECT COUNT(*) AS count FROM personnel').get() as { count: number };
+  return row.count;
+}
+
+export function upsertPersonnel(record: PersonnelRecord): PersonnelRecord {
+  const db = getDb();
+  const nowIso = new Date().toISOString();
+  const clean: PersonnelRecord = {
+    personnelCode: String(record.personnelCode || '').trim(),
+    fullName: String(record.fullName || '').trim(),
+    nationalId: String(record.nationalId || '').trim(),
+    phone: String(record.phone || '').trim(),
+    department: String(record.department || 'نامشخص').trim(),
+    startDate: String(record.startDate || '').trim(),
+    updatedAt: nowIso,
+  };
+
+  db.prepare(`
+    INSERT INTO personnel (personnelCode, fullName, nationalId, phone, department, startDate, updatedAt)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(personnelCode) DO UPDATE SET
+      fullName = excluded.fullName,
+      nationalId = excluded.nationalId,
+      phone = excluded.phone,
+      department = excluded.department,
+      startDate = excluded.startDate,
+      updatedAt = excluded.updatedAt
+  `).run(
+    clean.personnelCode,
+    clean.fullName,
+    clean.nationalId || '',
+    clean.phone || '',
+    clean.department,
+    clean.startDate || '',
+    nowIso
+  );
+
+  return clean;
+}
+
+export function deletePersonnel(personnelCode: string): boolean {
+  const db = getDb();
+  const res = db.prepare('DELETE FROM personnel WHERE personnelCode = ?').run(personnelCode);
+  return Number(res.changes) > 0;
+}
+
+export function importPersonnelBulk(
+  records: PersonnelRecord[],
+  mode: 'merge' | 'replace' = 'merge',
+  syncDepartments = true,
+  syncTotalWorkers = true
+): {
+  imported: number;
+  total: number;
+  addedDepartments: string[];
+  settings: FactorySettings;
+} {
+  const db = getDb();
+  const nowIso = new Date().toISOString();
+
+  const validRecords = records
+    .map((r) => ({
+      personnelCode: String(r.personnelCode || '').trim(),
+      fullName: String(r.fullName || '').trim(),
+      nationalId: String(r.nationalId || '').trim(),
+      phone: String(r.phone || '').trim(),
+      department: String(r.department || 'سایر').trim(),
+      startDate: String(r.startDate || '').trim(),
+    }))
+    .filter((r) => r.personnelCode.length > 0 && r.fullName.length > 0);
+
+  db.exec('BEGIN');
+  try {
+    if (mode === 'replace') {
+      db.prepare('DELETE FROM personnel').run();
+    }
+
+    const stmt = db.prepare(`
+      INSERT INTO personnel (personnelCode, fullName, nationalId, phone, department, startDate, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(personnelCode) DO UPDATE SET
+        fullName = excluded.fullName,
+        nationalId = excluded.nationalId,
+        phone = excluded.phone,
+        department = excluded.department,
+        startDate = excluded.startDate,
+        updatedAt = excluded.updatedAt
+    `);
+
+    for (const r of validRecords) {
+      stmt.run(
+        r.personnelCode,
+        r.fullName,
+        r.nationalId,
+        r.phone,
+        r.department,
+        r.startDate,
+        nowIso
+      );
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+
+  const total = getPersonnelCount();
+  const currentSettings = getSettings();
+  const addedDepartments: string[] = [];
+
+  if (syncDepartments || syncTotalWorkers) {
+    const existingSet = new Set(currentSettings.departments || []);
+    const nextDepartments = [...(currentSettings.departments || [])];
+
+    if (syncDepartments) {
+      for (const r of validRecords) {
+        if (r.department && r.department !== 'سایر' && !existingSet.has(r.department)) {
+          existingSet.add(r.department);
+          nextDepartments.push(r.department);
+          addedDepartments.push(r.department);
+        }
+      }
+    }
+
+    const updatedSettings: FactorySettings = {
+      ...currentSettings,
+      departments: syncDepartments ? nextDepartments : currentSettings.departments,
+      totalWorkers: syncTotalWorkers && total > 0 ? total : currentSettings.totalWorkers,
+    };
+    saveSettings(updatedSettings);
+
+    return {
+      imported: validRecords.length,
+      total,
+      addedDepartments,
+      settings: updatedSettings,
+    };
+  }
+
+  return {
+    imported: validRecords.length,
+    total,
+    addedDepartments,
+    settings: currentSettings,
+  };
+}
+

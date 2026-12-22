@@ -3,96 +3,144 @@ import { INITIAL_INCIDENTS } from './initialIncidents';
 
 export { INITIAL_INCIDENTS };
 
+export const COMPANY_DEPARTMENTS_FROM_PDF: string[] = [
+  'تولید گالوانیزه',
+  'تولید گالوانیزه و رنگی',
+  'تولید نورد سرد',
+  'تولید اسید شویی',
+  'تولید نورد سرد و اسید شویی',
+  'انبار مواد اولیه و محصول',
+  'انبار قطعات',
+  'برش',
+  'بسته بندی',
+  'برش و بسته بندی',
+  'تاسیسات',
+  'برق',
+  'الکترونیک',
+  'هیدرولیک',
+  'تعمیرات',
+  'نگهداری و تعمیرات',
+  'ماشین سازی',
+  'CNC سنگ',
+  'جوشکاری',
+  'نقاشی',
+  'کالیبراسیون',
+  'کنترل کیفیت',
+  'تضمین کیفیت',
+  'آزمایشگاه',
+  'بازرسی',
+  'فنی و مهندسی',
+  'تحقیق و توسعه',
+  'آمار و برنامه ریزی',
+  'بهره برداری',
+  'ایمنی و بهداشت',
+  'لیفتراک',
+  'انتظامات',
+  'خدمات',
+  'آشپزخانه',
+  'انفورماتیک',
+  'اداری',
+  'آموزش',
+  'مالی و صندوق',
+  'فروش',
+  'بازرگانی',
+  'دفتر مدیریت',
+  'مدیر فنی',
+  'مدیریت کارخانه',
+  'مدیران اجرایی و مشاوران',
+  'مدیرعامل شرکت دانیال استیل'
+];
+
+export const ROTATING_SAFETY_OFFICERS: string[] = [
+  'سعید شفیعی',
+  'مهدی احمدی',
+  'محمد مونسان'
+];
+
 export const INITIAL_SETTINGS: FactorySettings = {
   factoryName: 'کارخانه دانیال استیل',
   companyName: 'شرکت دانیال استیل',
   formCode: 'F-HS-07-00',
-  totalWorkers: 380,
+  totalWorkers: 318,
   totalManHours: 645000, // نفر-ساعت کارکرد تجمعی دوره جاری
+  manHoursMode: 'manual',
+  hoursPerWorker: 220,
   formulaBasis: 1000000,
-  departments: [
-    'خط نورد گرم مقاطع',
-    'خط نورد سرد',
-    'واحد کوره و ذوب',
-    'کارگاه تراشکاری و غلتک',
-    'انبار محصول و بارگیری',
-    'واحد نگهداری و تعمیرات (نت)',
-    'آزمایشگاه و کنترل کیفی',
-    'تاسیسات و برق قدرت'
-  ],
+  departments: COMPANY_DEPARTMENTS_FROM_PDF,
   shifts: {
-    morning: { label: 'شیفت ۱ (صبح)', hours: '۰۶:۰۰ الی ۱۴:۰۰', officer: 'مهندس رضایی' },
-    evening: { label: 'شیفت ۲ (عصر)', hours: '۱۴:۰۰ الی ۲۲:۰۰', officer: 'مهندس کریمی' },
-    night: { label: 'شیفت ۳ (شب)', hours: '۲۲:۰۰ الی ۰۶:۰۰', officer: 'مهندس عباسی' }
+    morning: { label: 'شیفت ۱ (صبح)', hours: '۰۶:۰۰ الی ۱۴:۰۰', officer: 'سعید شفیعی' },
+    evening: { label: 'شیفت ۲ (عصر)', hours: '۱۴:۰۰ الی ۲۲:۰۰', officer: 'مهدی احمدی' },
+    night: { label: 'شیفت ۳ (شب)', hours: '۲۲:۰۰ الی ۰۶:۰۰', officer: 'محمد مونسان' },
+    rotatingMode: true,
+    rotatingOfficers: ROTATING_SAFETY_OFFICERS
   }
 };
 
 export const INITIAL_USERS: UserProfile[] = [
   {
     id: 'user-hse-head',
-    name: 'مهندس حمید رفیعیان',
+    name: 'حمید رفیعیان',
     role: 'hse_manager',
-    department: 'مدیریت ایمنی، بهداشت و محیط زیست (HSE)',
-    phone: '۰۹۱۲۳۴۵۶۷۸۹',
+    department: 'ایمنی و بهداشت',
+    personnelCode: '22718',
+    phone: '09107412100',
     avatar: '👨‍💼'
   },
   {
-    id: 'user-officer-morning',
-    name: 'مهندس علیرضا رضایی',
+    id: 'user-officer-22294',
+    name: 'سعید شفیعی',
     role: 'safety_officer',
     shift: 'morning',
-    department: 'واحد ایمنی صنعتی',
-    phone: '۰۹۱۳۱۱۱۱۰۰۱',
+    isRotatingShift: true,
+    department: 'ایمنی و بهداشت',
+    personnelCode: '22294',
+    phone: '09123316022',
     avatar: '👷‍♂️'
   },
   {
-    id: 'user-officer-evening',
-    name: 'مهندس سجاد کریمی',
+    id: 'user-officer-22478',
+    name: 'مهدی احمدی',
     role: 'safety_officer',
     shift: 'evening',
-    department: 'واحد ایمنی صنعتی',
-    phone: '۰۹۱۳۲۲۲۲۰۰۲',
+    isRotatingShift: true,
+    department: 'ایمنی و بهداشت',
+    personnelCode: '22478',
+    phone: '09193327611',
     avatar: '👷‍♂️'
   },
   {
-    id: 'user-officer-night',
-    name: 'مهندس مرتضی عباسی',
+    id: 'user-officer-22605',
+    name: 'محمد مونسان',
     role: 'safety_officer',
     shift: 'night',
-    department: 'واحد ایمنی صنعتی',
-    phone: '۰۹۱۳۳۳۳۳۰۰۳',
+    isRotatingShift: true,
+    department: 'ایمنی و بهداشت',
+    personnelCode: '22605',
+    phone: '09303009828',
     avatar: '👷‍♂️'
   },
   {
-    id: 'user-sup-rolling',
-    name: 'مهندس بهرام صادقی',
+    id: 'user-sup-galvanize',
+    name: 'سرپرست تولید گالوانیزه',
     role: 'unit_supervisor',
-    department: 'خط نورد گرم مقاطع',
-    phone: '۰۹۱۴۴۴۴۴۰۰۴',
-    avatar: '👨‍🏭'
-  },
-  {
-    id: 'user-sup-furnace',
-    name: 'مهندس کاظم محمدی',
-    role: 'unit_supervisor',
-    department: 'واحد کوره و ذوب',
-    phone: '۰۹۱۵۵۵۵۵۰۰۵',
+    department: 'تولید گالوانیزه',
+    phone: '09120000000',
     avatar: '👨‍🏭'
   },
   {
     id: 'user-sup-repairs',
-    name: 'مهندس هادی رستمی',
+    name: 'سرپرست نگهداری و تعمیرات',
     role: 'unit_supervisor',
-    department: 'واحد نگهداری و تعمیرات (نت)',
-    phone: '۰۹۱۶۶۶۶۶۰۰۶',
+    department: 'نگهداری و تعمیرات',
+    phone: '09120000001',
     avatar: '👨‍🔧'
   },
   {
     id: 'user-clinic',
-    name: 'خانم دکتر مریم اسدی',
+    name: 'مسئول بهداری و طب کار',
     role: 'clinic_officer',
-    department: 'بهداری و طب کار کارخانه',
-    phone: '۰۹۱۷۷۷۷۷۰۰۷',
+    department: 'ایمنی و بهداشت',
+    phone: '09120000002',
     avatar: '👩‍⚕️'
   }
 ];

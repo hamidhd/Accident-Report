@@ -4,13 +4,22 @@ import {
   FactorySettings, 
   UserProfile, 
   NotificationItem, 
-  ShiftType 
+  ShiftType,
+  PersonnelRecord,
 } from './types';
 import { 
   INITIAL_SETTINGS, 
   INITIAL_USERS, 
 } from './data/initialData';
-import { calculateHseMetrics, SHIFT_LABELS } from './utils/hseMetrics';
+import {
+  calculateHseMetrics,
+  SHIFT_LABELS,
+  getCurrentIranShift,
+  getFullIranDateLabel,
+  getCurrentIranTimeWithSeconds,
+  getCurrentIranTime,
+  getTodayJalaliDate,
+} from './utils/hseMetrics';
 import { exportIncidentsToExcel } from './utils/excelExport';
 import {
   fetchIncidents,
@@ -25,6 +34,10 @@ import {
   fetchUsersApi,
   saveUserApi,
   deleteUserApi,
+  fetchPersonnelApi,
+  importPersonnelBulkApi,
+  savePersonnelApi,
+  deletePersonnelApi,
   fetchNotificationsApi,
   createNotificationApi,
   markNotificationReadApi,
@@ -40,6 +53,7 @@ import { EmergencyAlertModal } from './components/EmergencyAlertModal';
 import { NotificationCenter } from './components/NotificationCenter';
 import { UserAccessManager } from './components/UserAccessManager';
 import { FactorySettingsModal } from './components/FactorySettingsModal';
+import { PersonnelManagerModal } from './components/PersonnelManagerModal';
 
 import { 
   Bell, 
@@ -53,7 +67,7 @@ import {
   ChevronDown, 
   CheckCircle2, 
   FileText,
-  Monitor,
+  Users,
   RotateCcw,
   FileJson,
   RefreshCw,
@@ -63,6 +77,7 @@ export default function App() {
   // اطلاعات پایه و استیت‌ها (بارگذاری کامل از API سرور و SQLite بدون localStorage)
   const [settings, setSettings] = useState<FactorySettings>(INITIAL_SETTINGS);
   const [users, setUsers] = useState<UserProfile[]>(INITIAL_USERS);
+  const [personnel, setPersonnel] = useState<PersonnelRecord[]>([]);
   const [currentUser, setCurrentUser] = useState<UserProfile>(INITIAL_USERS[0]);
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -80,6 +95,7 @@ export default function App() {
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isAccessManagerOpen, setIsAccessManagerOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isPersonnelModalOpen, setIsPersonnelModalOpen] = useState(false);
   
   // پرونده فعال جهت مشاهده فرم رسمی یا ویرایش
   const [selectedIncidentForForm, setSelectedIncidentForForm] = useState<Incident | null>(null);
@@ -88,16 +104,20 @@ export default function App() {
   // پیام موفقیت یا هشدار گذرا (Toast)
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'danger' | 'info' } | null>(null);
 
-  // محاسبه شیفت جاری بر اساس ساعت سیستم
-  const getCurrentShift = (): ShiftType => {
-    const hour = new Date().getHours();
-    if (hour >= 6 && hour < 14) return 'morning';
-    if (hour >= 14 && hour < 22) return 'evening';
-    return 'night';
-  };
+  // زمان زنده تهران (Asia/Tehran) برای دقت محاسبه شیفت و روزهای بدون حادثه
+  const [now, setNow] = useState<Date>(() => new Date());
 
-  const activeShift = getCurrentShift();
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNow(new Date());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const activeShift: ShiftType = getCurrentIranShift(now);
   const shiftInfo = SHIFT_LABELS[activeShift];
+  const iranDateLabel = getFullIranDateLabel(now);
+  const iranClock = getCurrentIranTimeWithSeconds(now);
 
   const showToast = useCallback((text: string, type: 'success' | 'danger' | 'info' = 'success') => {
     setToastMessage({ text, type });
@@ -110,10 +130,11 @@ export default function App() {
     setIsLoading(true);
     setLoadError(null);
     try {
-      const [loadedIncidents, loadedSettings, loadedUsers, loadedNotifs] = await Promise.all([
+      const [loadedIncidents, loadedSettings, loadedUsers, loadedPersonnel, loadedNotifs] = await Promise.all([
         fetchIncidents(),
         fetchSettingsApi(),
         fetchUsersApi(),
+        fetchPersonnelApi(),
         fetchNotificationsApi(),
       ]);
 
@@ -123,6 +144,7 @@ export default function App() {
         setUsers(loadedUsers);
         setCurrentUser((prev) => loadedUsers.find((u) => u.id === prev.id) || loadedUsers[0]);
       }
+      setPersonnel(loadedPersonnel);
       setNotifications(loadedNotifs);
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'خطا در اتصال به سرور پایگاه داده';
@@ -210,7 +232,7 @@ export default function App() {
           message: `مصدوم: ${created.injuredPerson.fullName} (${created.injuredPerson.personnelCode}) در شیفت ${SHIFT_LABELS[created.shift].title}. جهت تایید و امضای بخش سرپرست اقدام فرمایید.`,
           department: created.injuredPerson.department,
           severity: created.severity,
-          timestamp: new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }),
+          timestamp: getCurrentIranTime(now),
           isRead: false,
           targetRole: 'unit_supervisor',
           targetUnit: created.injuredPerson.department
@@ -273,7 +295,7 @@ export default function App() {
         phone: currentUser.phone,
         unit: incident.injuredPerson.department,
         organizationalRole: currentUser.role === 'unit_supervisor' ? 'سرپرست واحد' : 'مدیر HSE',
-        date: new Date().toLocaleDateString('fa-IR'),
+        date: getTodayJalaliDate(now),
         signature: `${currentUser.name} (تایید سیستمی دیجیتال)`,
         isSigned: true,
         notes: incident.supervisorSection?.notes || 'بررسی و تایید شد.'
@@ -356,6 +378,79 @@ export default function App() {
       showToast(msg, 'danger');
     }
   };
+
+  const handleImportPersonnelBulk = async (payload: {
+    records: PersonnelRecord[];
+    mode: 'merge' | 'replace';
+    syncDepartments: boolean;
+    syncTotalWorkers: boolean;
+  }) => {
+    try {
+      const result = await importPersonnelBulkApi(payload);
+      setPersonnel(result.personnel);
+      setSettings(result.settings);
+      const addedDeptMsg =
+        result.addedDepartments.length > 0
+          ? ` و ${result.addedDepartments.length} واحد جدید به تنظیمات افزوده شد`
+          : '';
+      showToast(
+        `${result.imported} پرسنل با موفقیت ثبت شدند (مجموع: ${result.total} نفر)${addedDeptMsg}.`,
+        'success'
+      );
+      return result;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'خطا در بارگذاری فایل اکسل پرسنل';
+      showToast(msg, 'danger');
+      return null;
+    }
+  };
+
+  const handleSavePersonnel = async (record: PersonnelRecord) => {
+    try {
+      const saved = await savePersonnelApi(record);
+      setPersonnel((prev) => {
+        const exists = prev.some((p) => p.personnelCode === saved.personnelCode);
+        if (exists) {
+          return prev.map((p) => (p.personnelCode === saved.personnelCode ? saved : p));
+        }
+        return [...prev, saved].sort((a, b) => a.personnelCode.localeCompare(b.personnelCode));
+      });
+      if (saved.department && saved.department !== 'نامشخص' && !settings.departments.includes(saved.department)) {
+        const nextSettings = { ...settings, departments: [...settings.departments, saved.department] };
+        setSettings(nextSettings);
+      }
+      showToast(`مشخصات پرسنل «${saved.fullName}» ذخیره شد.`, 'success');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'خطا در ذخیره اطلاعات پرسنل';
+      showToast(msg, 'danger');
+    }
+  };
+
+  const handleDeletePersonnel = async (personnelCode: string) => {
+    try {
+      await deletePersonnelApi(personnelCode);
+      setPersonnel((prev) => prev.filter((p) => p.personnelCode !== personnelCode));
+      showToast(`پرسنل با کد ${personnelCode} حذف شد.`, 'info');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'خطا در حذف پرسنل';
+      showToast(msg, 'danger');
+    }
+  };
+
+  const handleSaveSettings = useCallback(async (newSettings: FactorySettings) => {
+    try {
+      const saved = await saveSettingsApi(newSettings);
+      setSettings(saved);
+      showToast('تنظیمات کارخانه، نفر-ساعت، واحدها و شیفت چرخشی با موفقیت ذخیره شد.', 'success');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'خطا در ذخیره تنظیمات';
+      showToast(msg, 'danger');
+    }
+  }, [showToast]);
+
+  const safetyOfficerNames = users
+    .filter((u) => u.role === 'safety_officer')
+    .map((u) => u.name);
 
   // خروجی JSON مستقیم از سرور
   const handleExportJson = async () => {
@@ -450,12 +545,27 @@ export default function App() {
               </div>
             </div>
 
-            {/* شیفت فعال جاری */}
-            <div className="hidden lg:flex items-center gap-1.5 px-3 py-1 bg-slate-100 rounded-lg text-xs border border-slate-200">
-              <Clock className="w-3.5 h-3.5 text-cyan-700" />
-              <span className="text-slate-500">شیفت کاری فعال:</span>
-              <span className="font-bold text-slate-800">{shiftInfo.title}</span>
-              <span className="text-[10px] text-slate-400 font-mono">({shiftInfo.time})</span>
+            {/* شیفت فعال و ساعت زنده تهران */}
+            <div className="hidden lg:flex items-center gap-2 px-3 py-1.5 bg-slate-100 rounded-lg text-xs border border-slate-200">
+              <Clock className="w-3.5 h-3.5 text-cyan-700 shrink-0" />
+              <div className="flex flex-col leading-tight">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-bold text-slate-700">{iranDateLabel}</span>
+                  <span className="text-[10px] font-mono font-black text-cyan-800 bg-white px-1.5 py-0.5 rounded border border-cyan-200" dir="ltr">
+                    {iranClock}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 mt-0.5">
+                  <span className="text-[10px] text-slate-500">شیفت فعال:</span>
+                  <span className="text-[10px] font-bold text-slate-800">{shiftInfo.title}</span>
+                  <span className="text-[9px] text-slate-400 font-mono">({shiftInfo.time})</span>
+                  {settings.shifts[activeShift]?.officer && (
+                    <span className="text-[10px] font-bold bg-cyan-50 text-cyan-900 border border-cyan-200 px-1.5 py-0.2 rounded">
+                      مهندس ایمنی و بهداشت: {settings.shifts[activeShift].officer}
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -481,7 +591,7 @@ export default function App() {
               className="flex items-center gap-1.5 px-3 sm:px-4 py-2 bg-cyan-600 hover:bg-cyan-700 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer"
             >
               <PlusCircle className="w-4 h-4 shrink-0" />
-              <span className="hidden sm:inline">ثبت حادثه جدید (افسر ایمنی)</span>
+              <span className="hidden sm:inline">ثبت حادثه جدید (مهندس ایمنی)</span>
               <span className="sm:hidden">ثبت حادثه</span>
             </button>
 
@@ -593,9 +703,18 @@ export default function App() {
 
             <div className="hidden sm:flex items-center gap-2 py-2">
               <button
+                onClick={() => setIsPersonnelModalOpen(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-lg text-xs font-bold transition cursor-pointer"
+                title="مدیریت و بارگذاری اکسل لیست پرسنل"
+              >
+                <Users className="w-3.5 h-3.5 text-indigo-600" />
+                <span>لیست پرسنل / اکسل ({personnel.length})</span>
+              </button>
+
+              <button
                 onClick={() => setIsSettingsOpen(true)}
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer"
-                title="تنظیمات نفر-ساعت و ضرایب"
+                title="تنظیمات نفر-ساعت، واحدها و شیفت چرخشی"
               >
                 <Sliders className="w-3.5 h-3.5" />
                 <span>تنظیمات پایه‌ای</span>
@@ -645,6 +764,7 @@ export default function App() {
                   setCurrentTab('form_preview');
                 }}
                 onUpdateLostWorkdays={handleUpdateLostWorkdays}
+                onSaveSettings={handleSaveSettings}
               />
             )}
 
@@ -657,7 +777,7 @@ export default function App() {
                       دفتر ثبت و پیگیری حوادث در ۳ شیفت کاری
                     </h2>
                     <p className="text-xs text-slate-500">
-                      ثبت توسط افسران ایمنی، تایید توسط سرپرستان واحدها، و اقدامات درمانی بهداری کارخانه دانیال استیل
+                      ثبت توسط مهندسان ایمنی و بهداشت، تایید توسط سرپرستان واحدها، و اقدامات درمانی بهداری کارخانه دانیال استیل
                     </p>
                   </div>
 
@@ -816,6 +936,8 @@ export default function App() {
         }}
         settings={settings}
         currentUser={currentUser}
+        personnel={personnel}
+        safetyOfficers={safetyOfficerNames}
         initialIncident={editingIncident}
       />
 
@@ -825,7 +947,7 @@ export default function App() {
         onClose={() => setIsEmergencyModalOpen(false)}
         settings={settings}
         currentShift={activeShift}
-        currentOfficerName={currentUser.name}
+        currentOfficerName={settings.shifts[activeShift]?.officer || currentUser.name}
         onEmergencySubmit={(inc) => {
           void handleEmergencySubmit(inc);
         }}
@@ -843,6 +965,7 @@ export default function App() {
         }}
         onSaveUser={handleSaveUser}
         onDeleteUser={handleDeleteUser}
+        onOpenPersonnelManager={() => setIsPersonnelModalOpen(true)}
         departments={settings.departments}
       />
 
@@ -852,16 +975,20 @@ export default function App() {
         onClose={() => setIsSettingsOpen(false)}
         settings={settings}
         currentUser={currentUser}
-        onSaveSettings={async (newSettings) => {
-          try {
-            const saved = await saveSettingsApi(newSettings);
-            setSettings(saved);
-            showToast('تنظیمات پایه‌ای کارخانه و نفر-ساعت با موفقیت در سرور ذخیره شد.', 'success');
-          } catch (error) {
-            const msg = error instanceof Error ? error.message : 'خطا در ذخیره تنظیمات';
-            showToast(msg, 'danger');
-          }
-        }}
+        safetyOfficers={safetyOfficerNames}
+        onSaveSettings={handleSaveSettings}
+      />
+
+      {/* مدال مدیریت و بارگذاری اکسل لیست پرسنل */}
+      <PersonnelManagerModal
+        isOpen={isPersonnelModalOpen}
+        onClose={() => setIsPersonnelModalOpen(false)}
+        personnel={personnel}
+        departments={settings.departments}
+        currentUser={currentUser}
+        onImportBulk={handleImportPersonnelBulk}
+        onSavePersonnel={handleSavePersonnel}
+        onDeletePersonnel={handleDeletePersonnel}
       />
     </div>
   );

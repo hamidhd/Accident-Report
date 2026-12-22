@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { Incident, FactorySettings, ShiftType, IncidentCategory, SeverityLevel, UserProfile } from '../types';
-import { SHIFT_LABELS, INCIDENT_TYPE_LABELS, SEVERITY_LABELS } from '../utils/hseMetrics';
+import React, { useMemo, useState } from 'react';
+import { Incident, FactorySettings, ShiftType, IncidentCategory, SeverityLevel, UserProfile, PersonnelRecord } from '../types';
+import { getTodayJalaliDate, getCurrentIranTime, toAsciiDigits } from '../utils/hseMetrics';
+import { ROTATING_SAFETY_OFFICERS } from '../data/initialData';
 import { 
   FileText, 
   Save, 
@@ -20,6 +21,8 @@ interface Props {
   onSave: (incident: Incident) => void;
   settings: FactorySettings;
   currentUser: UserProfile;
+  personnel?: PersonnelRecord[];
+  safetyOfficers?: string[];
   initialIncident?: Incident | null;
 }
 
@@ -33,28 +36,44 @@ const IncidentFormModalInner: React.FC<Props> = ({
   onSave,
   settings,
   currentUser,
+  personnel = [],
+  safetyOfficers = [],
   initialIncident
 }) => {
   const isEditing = Boolean(initialIncident);
 
   // پیش‌فرض زمان و تاریخ
   const now = new Date();
-  const defaultDate = initialIncident?.incidentGeneral?.incidentDate || '۱۴۰۳/۰۸/' + String(now.getDate()).padStart(2, '0');
-  const defaultTime = initialIncident?.incidentGeneral?.incidentTime || String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  const defaultDate = initialIncident?.incidentGeneral?.incidentDate || getTodayJalaliDate(now);
+  const defaultTime = initialIncident?.incidentGeneral?.incidentTime || getCurrentIranTime(now);
+
+  const initialShift: ShiftType = initialIncident?.shift || currentUser.shift || 'morning';
+
+  // لیست مهندسان ایمنی و بهداشت (چرخشی + تعریف شده)
+  const officerOptions = useMemo(() => {
+    const set = new Set<string>([
+      settings.shifts.morning.officer,
+      settings.shifts.evening.officer,
+      settings.shifts.night.officer,
+      ...(settings.shifts.rotatingOfficers || []),
+      ...ROTATING_SAFETY_OFFICERS,
+      ...safetyOfficers,
+    ]);
+    return Array.from(set).map((s) => s.trim()).filter(Boolean);
+  }, [settings.shifts, safetyOfficers]);
 
   // استیت‌های فرم
-  const [shift, setShift] = useState<ShiftType>(
-    initialIncident?.shift || currentUser.shift || 'morning'
-  );
+  const [shift, setShift] = useState<ShiftType>(initialShift);
   const [severity, setSeverity] = useState<SeverityLevel>(initialIncident?.severity || 'minor');
   const [officerName, setOfficerName] = useState<string>(
-    initialIncident?.shiftOfficerName || currentUser.name
+    initialIncident?.shiftOfficerName ||
+      (currentUser.role === 'safety_officer' ? currentUser.name : settings.shifts[initialShift]?.officer || currentUser.name)
   );
 
   // اطلاعات پرسنل مصدوم
   const [fullName, setFullName] = useState<string>(initialIncident?.injuredPerson?.fullName || '');
   const [department, setDepartment] = useState<string>(
-    initialIncident?.injuredPerson?.department || settings.departments[0] || 'خط نورد گرم مقاطع'
+    initialIncident?.injuredPerson?.department || settings.departments[0] || 'تولید گالوانیزه'
   );
   const [personnelCode, setPersonnelCode] = useState<string>(initialIncident?.injuredPerson?.personnelCode || '');
   const [jobTitle, setJobTitle] = useState<string>(initialIncident?.injuredPerson?.jobTitle || '');
@@ -114,6 +133,45 @@ const IncidentFormModalInner: React.FC<Props> = ({
       setTypes([...types, t]);
     }
   };
+
+  const applyMatchedEmployee = (emp: PersonnelRecord) => {
+    setFullName(emp.fullName);
+    setPersonnelCode(emp.personnelCode);
+    if (emp.department && emp.department !== 'نامشخص') {
+      setDepartment(emp.department);
+    }
+  };
+
+  const handleFullNameChange = (value: string) => {
+    setFullName(value);
+    const trimmed = value.trim();
+    const matched = personnel.find((p) => p.fullName === trimmed);
+    if (matched) {
+      applyMatchedEmployee(matched);
+    }
+  };
+
+  const handlePersonnelCodeChange = (value: string) => {
+    setPersonnelCode(value);
+    const cleanCode = toAsciiDigits(value).trim();
+    const matched = personnel.find((p) => p.personnelCode === cleanCode);
+    if (matched) {
+      applyMatchedEmployee(matched);
+    }
+  };
+
+  const handleShiftChange = (newShift: ShiftType) => {
+    setShift(newShift);
+    if (!isEditing && settings.shifts[newShift]?.officer) {
+      setOfficerName(settings.shifts[newShift].officer);
+    }
+  };
+
+  const departmentOptions = useMemo(() => {
+    const set = new Set<string>(settings.departments);
+    if (department && department.trim()) set.add(department.trim());
+    return Array.from(set);
+  }, [settings.departments, department]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -252,7 +310,7 @@ const IncidentFormModalInner: React.FC<Props> = ({
                   <label className="block text-xs font-bold text-slate-700 mb-1">شیفت ثبت حادثه</label>
                   <select
                     value={shift}
-                    onChange={(e) => setShift(e.target.value as ShiftType)}
+                    onChange={(e) => handleShiftChange(e.target.value as ShiftType)}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-800"
                   >
                     <option value="morning">شیفت ۱ (صبح ۰۶:۰۰ تا ۱۴:۰۰)</option>
@@ -262,14 +320,20 @@ const IncidentFormModalInner: React.FC<Props> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">افسر ایمنی ثبت‌کننده</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">مهندس ایمنی و بهداشت ثبت‌کننده</label>
                   <input
                     type="text"
+                    list="rotating-officers-list"
                     value={officerName}
                     onChange={(e) => setOfficerName(e.target.value)}
                     required
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
                   />
+                  <datalist id="rotating-officers-list">
+                    {officerOptions.map((name) => (
+                      <option key={name} value={name} />
+                    ))}
+                  </datalist>
                 </div>
 
                 <div>
@@ -318,12 +382,20 @@ const IncidentFormModalInner: React.FC<Props> = ({
                     </label>
                     <input
                       type="text"
-                      placeholder="مثال: علی رضایی"
+                      list="personnel-names-list"
+                      placeholder="جستجو یا تایپ نام پرسنل..."
                       value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
+                      onChange={(e) => handleFullNameChange(e.target.value)}
                       required
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-cyan-500"
                     />
+                    <datalist id="personnel-names-list">
+                      {personnel.map((emp) => (
+                        <option key={emp.personnelCode} value={emp.fullName}>
+                          {emp.personnelCode} - {emp.department}
+                        </option>
+                      ))}
+                    </datalist>
                   </div>
 
                   <div>
@@ -336,7 +408,7 @@ const IncidentFormModalInner: React.FC<Props> = ({
                       required
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-cyan-500 font-medium"
                     >
-                      {settings.departments.map(d => (
+                      {departmentOptions.map(d => (
                         <option key={d} value={d}>{d}</option>
                       ))}
                     </select>
@@ -348,12 +420,20 @@ const IncidentFormModalInner: React.FC<Props> = ({
                     </label>
                     <input
                       type="text"
-                      placeholder="مثال: ۵۱۲۰"
+                      list="personnel-codes-list"
+                      placeholder="مثال: 22294"
                       value={personnelCode}
-                      onChange={(e) => setPersonnelCode(e.target.value)}
+                      onChange={(e) => handlePersonnelCodeChange(e.target.value)}
                       required
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-cyan-500"
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono focus:ring-2 focus:ring-cyan-500"
                     />
+                    <datalist id="personnel-codes-list">
+                      {personnel.map((emp) => (
+                        <option key={emp.personnelCode} value={emp.personnelCode}>
+                          {emp.fullName} - {emp.department}
+                        </option>
+                      ))}
+                    </datalist>
                   </div>
                 </div>
               </div>

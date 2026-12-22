@@ -23,7 +23,7 @@ export function exportIncidentsToExcel(
       'تاریخ حادثه': inc.incidentGeneral?.incidentDate || '-',
       'ساعت حادثه': inc.incidentGeneral?.incidentTime || '-',
       'شیفت کاری': shiftLabel,
-      'افسر ایمنی ثبت‌کننده': inc.shiftOfficerName || '-',
+      'مهندس ایمنی و بهداشت ثبت‌کننده': inc.shiftOfficerName || '-',
       'نام و نام خانوادگی مصدوم': inc.injuredPerson?.fullName || '-',
       'واحد سازمانی': inc.injuredPerson?.department || '-',
       'شماره پرسنلی': inc.injuredPerson?.personnelCode || '-',
@@ -62,14 +62,15 @@ export function exportIncidentsToExcel(
     { 'شاخص HSE': 'شاخص ترکیبی شدت و فراوانی (FSI)', 'مقدار عددی': metrics.fsi, 'واحد': 'ضریب بدون بعد' },
     { 'شاخص HSE': 'وضعیت ارزیابی ایمنی FSI', 'مقدار عددی': metrics.fsiStatus === 'ideal' ? 'عالی و بسیار ایمن' : metrics.fsiStatus === 'good' ? 'خوب' : metrics.fsiStatus === 'moderate' ? 'متوسط و نیازمند بهبود' : 'بحرانی و پرخطر', 'واحد': '-' },
     { 'شاخص HSE': 'نرخ وقوع حادثه (Incident Rate - OSHA)', 'مقدار عددی': metrics.incidentRate, 'واحد': 'به ازای ۲۰۰,۰۰۰ ساعت' },
-    { 'شاخص HSE': 'تعداد روزهای متوالی بدون حادثه LTI', 'مقدار عددی': metrics.safeDaysWithoutLTI, 'واحد': 'روز' }
+    { 'شاخص HSE': 'تعداد روزهای متوالی بدون حادثه LTI', 'مقدار عددی': metrics.hasLtiIncident === false ? 'بدون حادثه LTI' : metrics.safeDaysWithoutLTI, 'واحد': metrics.hasLtiIncident === false ? '-' : 'روز' },
+    { 'شاخص HSE': 'تعداد روزهای متوالی بدون هرگونه حادثه', 'مقدار عددی': metrics.safeDaysWithoutIncident ?? 'بدون حادثه', 'واحد': metrics.safeDaysWithoutIncident === null || metrics.safeDaysWithoutIncident === undefined ? '-' : 'روز' }
   ];
 
   // 3. دیتا شیت مقایسه شیفت‌ها
   const shiftsData = [
-    { 'شیفت کاری': 'شیفت ۱ (صبح ۰۶:۰۰ الی ۱۴:۰۰)', 'افسر مسئول': settings.shifts.morning.officer, 'تعداد حوادث': metrics.byShift.morning, 'درصد از کل': metrics.totalIncidents > 0 ? `${Math.round((metrics.byShift.morning / metrics.totalIncidents) * 100)}%` : '۰%' },
-    { 'شیفت کاری': 'شیفت ۲ (عصر ۱۴:۰۰ الی ۲۲:۰۰)', 'افسر مسئول': settings.shifts.evening.officer, 'تعداد حوادث': metrics.byShift.evening, 'درصد از کل': metrics.totalIncidents > 0 ? `${Math.round((metrics.byShift.evening / metrics.totalIncidents) * 100)}%` : '۰%' },
-    { 'شیفت کاری': 'شیفت ۳ (شب ۲۲:۰۰ الی ۰۶:۰۰)', 'افسر مسئول': settings.shifts.night.officer, 'تعداد حوادث': metrics.byShift.night, 'درصد از کل': metrics.totalIncidents > 0 ? `${Math.round((metrics.byShift.night / metrics.totalIncidents) * 100)}%` : '۰%' }
+    { 'شیفت کاری': 'شیفت ۱ (صبح ۰۶:۰۰ الی ۱۴:۰۰)', 'مهندس مسئول': settings.shifts.morning.officer, 'تعداد حوادث': metrics.byShift.morning, 'درصد از کل': metrics.totalIncidents > 0 ? `${Math.round((metrics.byShift.morning / metrics.totalIncidents) * 100)}%` : '۰%' },
+    { 'شیفت کاری': 'شیفت ۲ (عصر ۱۴:۰۰ الی ۲۲:۰۰)', 'مهندس مسئول': settings.shifts.evening.officer, 'تعداد حوادث': metrics.byShift.evening, 'درصد از کل': metrics.totalIncidents > 0 ? `${Math.round((metrics.byShift.evening / metrics.totalIncidents) * 100)}%` : '۰%' },
+    { 'شیفت کاری': 'شیفت ۳ (شب ۲۲:۰۰ الی ۰۶:۰۰)', 'مهندس مسئول': settings.shifts.night.officer, 'تعداد حوادث': metrics.byShift.night, 'درصد از کل': metrics.totalIncidents > 0 ? `${Math.round((metrics.byShift.night / metrics.totalIncidents) * 100)}%` : '۰%' }
   ];
 
   // ساخت ورک‌بوک

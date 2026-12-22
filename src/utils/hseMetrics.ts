@@ -1,33 +1,217 @@
 import { Incident, FactorySettings, HseMetrics, ShiftType, SeverityLevel } from '../types';
 
+const MS_PER_DAY = 1000 * 60 * 60 * 24;
+
+export function toAsciiDigits(str: string): string {
+  return str
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+}
+
+function jalaliToGregorian(jy: number, jm: number, jd: number): [number, number, number] {
+  let gy = jy <= 979 ? 621 : 1600;
+  const jyAdj = jy <= 979 ? jy : jy - 979;
+  let days =
+    365 * jyAdj +
+    Math.floor(jyAdj / 33) * 8 +
+    Math.floor(((jyAdj % 33) + 3) / 4) +
+    78 +
+    jd +
+    (jm < 7 ? (jm - 1) * 31 : (jm - 7) * 30 + 186);
+
+  gy += 400 * Math.floor(days / 146097);
+  days %= 146097;
+
+  if (days > 36524) {
+    gy += 100 * Math.floor(--days / 36524);
+    days %= 36524;
+    if (days >= 365) days++;
+  }
+
+  gy += 4 * Math.floor(days / 1461);
+  days %= 1461;
+  gy += Math.floor((days - 1) / 365);
+  if (days > 365) days = (days - 1) % 365;
+
+  let gd = days + 1;
+  const isLeap = (gy % 4 === 0 && gy % 100 !== 0) || gy % 400 === 0;
+  const monthDays = [0, 31, isLeap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  let gm = 1;
+  while (gm <= 12 && gd > monthDays[gm]) {
+    gd -= monthDays[gm];
+    gm++;
+  }
+
+  return [gy, gm, gd];
+}
+
+export const IRAN_TIMEZONE = 'Asia/Tehran';
+
+export function getIranDateParts(date: Date = new Date()): {
+  jy: number;
+  jm: number;
+  jd: number;
+  hour: number;
+  minute: number;
+  second: number;
+  weekday: string;
+  monthName: string;
+} {
+  try {
+    const formatter = new Intl.DateTimeFormat('en-US-u-ca-persian', {
+      timeZone: IRAN_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    });
+    const parts = formatter.formatToParts(date);
+    const jy = Number(parts.find((p) => p.type === 'year')?.value);
+    const jm = Number(parts.find((p) => p.type === 'month')?.value);
+    const jd = Number(parts.find((p) => p.type === 'day')?.value);
+    const rawHour = Number(parts.find((p) => p.type === 'hour')?.value);
+    const hour = rawHour === 24 ? 0 : rawHour;
+    const minute = Number(parts.find((p) => p.type === 'minute')?.value);
+    const second = Number(parts.find((p) => p.type === 'second')?.value);
+
+    const faFmt = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+      timeZone: IRAN_TIMEZONE,
+      weekday: 'long',
+      month: 'long',
+    });
+    const faParts = faFmt.formatToParts(date);
+    const weekday = faParts.find((p) => p.type === 'weekday')?.value || '';
+    const monthName = faParts.find((p) => p.type === 'month')?.value || '';
+
+    if (Number.isFinite(jy) && Number.isFinite(jm) && Number.isFinite(jd)) {
+      return { jy, jm, jd, hour, minute, second, weekday, monthName };
+    }
+  } catch {
+    // Fallback below
+  }
+  return {
+    jy: date.getFullYear(),
+    jm: date.getMonth() + 1,
+    jd: date.getDate(),
+    hour: date.getHours(),
+    minute: date.getMinutes(),
+    second: date.getSeconds(),
+    weekday: '',
+    monthName: '',
+  };
+}
+
+export function getTodayJalaliDate(date: Date = new Date()): string {
+  const { jy, jm, jd } = getIranDateParts(date);
+  return `${String(jy).padStart(4, '0')}/${String(jm).padStart(2, '0')}/${String(jd).padStart(2, '0')}`;
+}
+
+export function getCurrentIranTime(date: Date = new Date()): string {
+  const { hour, minute } = getIranDateParts(date);
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
+export function getCurrentIranTimeWithSeconds(date: Date = new Date()): string {
+  const { hour, minute, second } = getIranDateParts(date);
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}`;
+}
+
+export function getCurrentIranShift(date: Date = new Date()): ShiftType {
+  const { hour } = getIranDateParts(date);
+  if (hour >= 6 && hour < 14) return 'morning';
+  if (hour >= 14 && hour < 22) return 'evening';
+  return 'night';
+}
+
+export function getFullIranDateLabel(date: Date = new Date()): string {
+  const { weekday, jd, monthName, jy } = getIranDateParts(date);
+  const toFa = (n: number) => n.toLocaleString('fa-IR', { useGrouping: false });
+  return `${weekday} ${toFa(jd)} ${monthName} ${toFa(jy)}`.trim();
+}
+
+export function parseDateStringToUtcMidnightMs(rawDate: string): number | null {
+  const trimmed = (rawDate || '').trim();
+  if (!trimmed) return null;
+  const normalized = toAsciiDigits(trimmed).replace(/\s+/g, '');
+  const match = normalized.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+  if (!match) return null;
+
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+
+  if (y >= 1300 && y <= 1500) {
+    const [gy, gm, gd] = jalaliToGregorian(y, m, d);
+    return Date.UTC(gy, gm - 1, gd);
+  }
+  if (y >= 1900 && y <= 2200) {
+    return Date.UTC(y, m - 1, d);
+  }
+  return null;
+}
+
+export function getIranTodayUtcMidnightMs(date: Date = new Date()): number {
+  const { jy, jm, jd } = getIranDateParts(date);
+  if (jy >= 1300 && jy <= 1500) {
+    const [gy, gm, gd] = jalaliToGregorian(jy, jm, jd);
+    return Date.UTC(gy, gm - 1, gd);
+  }
+  return Date.UTC(jy, jm - 1, jd);
+}
+
+function parseIncidentDateInfo(inc: Incident): { ms: number; label: string } | null {
+  const rawDate = (inc.incidentGeneral?.incidentDate || inc.date || '').trim();
+  if (rawDate) {
+    const utcMs = parseDateStringToUtcMidnightMs(rawDate);
+    if (utcMs !== null) {
+      return {
+        ms: utcMs,
+        label: rawDate,
+      };
+    }
+  }
+
+  if (inc.createdAt) {
+    const created = new Date(inc.createdAt);
+    if (!Number.isNaN(created.getTime())) {
+      return {
+        ms: getIranTodayUtcMidnightMs(created),
+        label: rawDate || getTodayJalaliDate(created),
+      };
+    }
+  }
+
+  return null;
+}
+
 export function calculateHseMetrics(incidents: Incident[], settings: FactorySettings): HseMetrics {
   const totalIncidents = incidents.length;
   
   // حوادث دارای غیبت کاری / روزهای استراحت
-  const lostTimeIncidents = incidents.filter(inc => (inc.hseSection?.lostWorkdays || 0) > 0).length;
+  const lostTimeIncidents = incidents.filter(inc => (Number(inc.hseSection?.lostWorkdays) || 0) > 0).length;
   
   const totalLostWorkdays = incidents.reduce((sum, inc) => {
     return sum + (Number(inc.hseSection?.lostWorkdays) || 0);
   }, 0);
 
-  const manHours = Math.max(settings.totalManHours, 1000);
+  const manHours = Math.max(Number(settings.totalManHours) || 0, 1);
   const basis = settings.formulaBasis || 1000000;
 
   // ضریب تکرار حوادث (AFR: Accident Frequency Rate)
-  // AFR = (تعداد کل حوادث * 1,000,000) / کل نفر-ساعت کارکرد
   const afr = Number(((totalIncidents * basis) / manHours).toFixed(2));
 
   // ضریب شدت حوادث (ASR: Accident Severity Rate)
-  // ASR = (مجموع روزهای تلف شده * 1,000) / کل نفر-ساعت کارکرد
   const asr = Number(((totalLostWorkdays * 1000) / manHours).toFixed(3));
 
   // شاخص فراوانی - شدت (FSI: Frequency Severity Index)
-  // FSI = sqrt((AFR * ASR) / 1000)
   const fsiRaw = Math.sqrt((afr * asr) / 1000);
   const fsi = Number(fsiRaw.toFixed(3));
 
   // نرخ شیوع حادثه بر اساس استاندارد ۲۰۰,۰۰۰ ساعت کاری OSHA
-  // Incident Rate = (Total Incidents * 200,000) / Total Man-Hours
   const incidentRate = Number(((totalIncidents * 200000) / manHours).toFixed(2));
 
   // محاسبه وضعیت FSI
@@ -98,22 +282,38 @@ export function calculateHseMetrics(incidents: Incident[], settings: FactorySett
     }
   });
 
-  // تخمین روزهای بدون حادثه با غیبت کاری (Safe Days Without LTI)
-  // به عنوان مثال بر اساس آخرین حادثه با استراحت کاری
-  const now = new Date().getTime();
-  let latestLtiDate = 0;
+  // محاسبه دقیق روزهای ایمن متوالی بر اساس تاریخ رسمی ایران (Asia/Tehran) یا تاریخ مرجع دستی کاربر
+  const refOverrideMs = settings.referenceDate
+    ? parseDateStringToUtcMidnightMs(settings.referenceDate)
+    : null;
+  const todayStart = refOverrideMs !== null ? refOverrideMs : getIranTodayUtcMidnightMs(new Date());
+
+  let latestLti: { ms: number; label: string } | null = null;
+  let latestAny: { ms: number; label: string } | null = null;
+
   incidents.forEach(inc => {
-    if ((inc.hseSection?.lostWorkdays || 0) > 0) {
-      const dt = new Date(inc.createdAt).getTime();
-      if (dt > latestLtiDate) {
-        latestLtiDate = dt;
+    const info = parseIncidentDateInfo(inc);
+    if (!info) return;
+
+    if (!latestAny || info.ms > latestAny.ms) {
+      latestAny = info;
+    }
+
+    if ((Number(inc.hseSection?.lostWorkdays) || 0) > 0) {
+      if (!latestLti || info.ms > latestLti.ms) {
+        latestLti = info;
       }
     }
   });
 
-  const safeDaysWithoutLTI = latestLtiDate > 0
-    ? Math.max(1, Math.floor((now - latestLtiDate) / (1000 * 60 * 60 * 24)))
-    : 42; // مقدار پیش‌فرض مطلوب
+  const hasLtiIncident = latestLti !== null;
+  const safeDaysWithoutLTI = latestLti
+    ? Math.max(0, Math.round((todayStart - (latestLti as { ms: number; label: string }).ms) / MS_PER_DAY))
+    : 0;
+
+  const safeDaysWithoutIncident = latestAny
+    ? Math.max(0, Math.round((todayStart - (latestAny as { ms: number; label: string }).ms) / MS_PER_DAY))
+    : null;
 
   return {
     totalIncidents,
@@ -124,6 +324,10 @@ export function calculateHseMetrics(incidents: Incident[], settings: FactorySett
     fsi,
     incidentRate,
     safeDaysWithoutLTI,
+    hasLtiIncident,
+    lastLtiDateLabel: latestLti ? (latestLti as { ms: number; label: string }).label : undefined,
+    safeDaysWithoutIncident,
+    lastIncidentDateLabel: latestAny ? (latestAny as { ms: number; label: string }).label : undefined,
     fsiStatus,
     byShift,
     byDepartment,
